@@ -75,10 +75,10 @@ test('search narrows the bank, and the chosen order is the order students meet',
   await page.getByRole('link', { name: 'Нове заняття' }).click();
   await page.locator('#class').selectOption({ label: 'Демонстраційний клас' });
 
-  await page.getByLabel('Пошук').fill('трикутник');
+  await page.getByRole('searchbox', { name: 'Пошук' }).fill('трикутник');
   await expect(page.getByRole('listitem').filter({ has: page.getByText('Квадрат', { exact: true }) })).toHaveCount(0);
   await page.getByRole('listitem').filter({ has: page.getByText('Трикутник', { exact: true }) }).getByRole('checkbox').check();
-  await page.getByLabel('Пошук').fill('квадрат');
+  await page.getByRole('searchbox', { name: 'Пошук' }).fill('квадрат');
   await page.getByRole('listitem').filter({ has: page.getByText('Квадрат', { exact: true }) }).getByRole('checkbox').check();
 
   // Chosen in the order Трикутник, Квадрат; moved up, Квадрат goes first.
@@ -146,10 +146,10 @@ test('one session for several classes: each class gets its own code, its own ros
   await expect(routes.getByTestId('routes-students-later')).toBeVisible();
   await expect(routes.getByRole('button', { name: 'Олена' })).toHaveCount(0);
 
-  await page.getByLabel('Пошук').fill('квадрат');
+  await page.getByRole('searchbox', { name: 'Пошук' }).fill('квадрат');
   await page.getByRole('listitem').filter({ has: page.getByText('Квадрат', { exact: true }) }).getByRole('checkbox').check();
   await page.getByRole('group', { name: 'Додаю до:' }).getByRole('button', { name: 'Глибше' }).click();
-  await page.getByLabel('Пошук').fill('ряд трикутників');
+  await page.getByRole('searchbox', { name: 'Пошук' }).fill('ряд трикутників');
   await page
     .getByRole('listitem')
     .filter({ has: page.getByText('Виклик: ряд трикутників', { exact: true }) })
@@ -221,7 +221,7 @@ test('graded and homework sessions explain the grade, and warn when 10–12 is o
   await expect(page.getByTestId('grade-band-warning')).toHaveCount(0);
 
   // Only an easy task: the best grade is 9, and the builder says so.
-  await page.getByLabel('Пошук').fill('квадрат');
+  await page.getByRole('searchbox', { name: 'Пошук' }).fill('квадрат');
   await page.getByRole('listitem').filter({ has: page.getByText('Квадрат', { exact: true }) }).getByRole('checkbox').check();
   await expect(page.getByTestId('grade-band-warning')).toContainText('найвища можлива оцінка — 9');
 
@@ -235,7 +235,7 @@ test('graded and homework sessions explain the grade, and warn when 10–12 is o
   await expect(note).toContainText('Перевірка в класі оцінку не підвищує');
 
   // A difficulty 5 task opens the band: the warning goes.
-  await page.getByLabel('Пошук').fill('вид трикутника');
+  await page.getByRole('searchbox', { name: 'Пошук' }).fill('вид трикутника');
   await page.getByRole('listitem').filter({ has: page.getByText('Вид трикутника', { exact: true }) }).getByRole('checkbox').check();
   await expect(page.getByTestId('grade-band-warning')).toHaveCount(0);
 });
@@ -243,7 +243,7 @@ test('graded and homework sessions explain the grade, and warn when 10–12 is o
 test('a task in the bank opens as the student sees it, in a new tab, recording nothing', async ({ page, context }) => {
   await loginAsTeacher(page);
   await page.getByRole('link', { name: 'Нове заняття' }).first().click();
-  await page.getByLabel('Пошук').fill('квадрат');
+  await page.getByRole('searchbox', { name: 'Пошук' }).fill('квадрат');
   const row = page.getByRole('listitem').filter({ has: page.getByText('Квадрат', { exact: true }) });
 
   const [preview] = await Promise.all([
