@@ -6,6 +6,7 @@
  */
 import { randomInt } from 'node:crypto';
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { DEFAULT_CLASS_SORT, sortClasses } from '@/lib/dashboard/class-order';
 import { SESSION_CODE_ALPHABET, SESSION_CODE_LENGTH } from '@/lib/session/code';
 import type { StudentRoutes } from '@/lib/session/routes';
 import type { SessionKind, SessionMode } from '@/lib/session/types';
@@ -90,8 +91,7 @@ export async function listClassesForBuilder(teacherId: string): Promise<BuilderC
   const rows = await db
     .select({ id: classes.id, title: classes.title, grade: classes.grade, students: classes.students })
     .from(classes)
-    .where(eq(classes.teacherId, teacherId))
-    .orderBy(asc(classes.title));
+    .where(eq(classes.teacherId, teacherId));
   if (rows.length === 0) return [];
   const routed = await db
     .select({ classId: sessions.classId, studentRoutes: sessions.studentRoutes })
@@ -108,7 +108,8 @@ export async function listClassesForBuilder(teacherId: string): Promise<BuilderC
     .orderBy(desc(sessions.createdAt));
   const latest = new Map<string, StudentRoutes>();
   for (const row of routed) if (!latest.has(row.classId)) latest.set(row.classId, row.studentRoutes);
-  return rows.map((row) => {
+  // The dashboard's default order (lib/dashboard/class-order.ts): "9-А" before "10-А".
+  return sortClasses(rows, DEFAULT_CLASS_SORT).map((row) => {
     const onRoster = new Set(row.students.map((student) => student.id));
     const last = latest.get(row.id) ?? {};
     return {

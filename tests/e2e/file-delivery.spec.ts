@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openDemoSessionFromDashboard } from './demo-session';
 
 /**
  * A file-delivery `code` task inside a session (docs/TASK_SCHEMA.md, "File
@@ -122,7 +123,7 @@ test('two students passing with the same file are listed for the teacher', async
   const href = await page.getByRole('link', { name: /\/api\/auth\/verify\?token=/ }).getAttribute('href');
   if (!href) throw new Error('no devLoginUrl link rendered');
   await page.goto(href);
-  await page.getByRole('link', { name: /DEMO01/ }).click();
+  await openDemoSessionFromDashboard(page);
 
   const section = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Однакові файли' }) });
   await expect(section).toBeVisible();

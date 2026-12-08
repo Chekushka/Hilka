@@ -210,8 +210,8 @@ export default async function SessionDetailPage({
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
       {session.open && <AutoRefresh everyMs={5000} />}
-      <Link href="/dashboard" className="text-sm text-accent">
-        ← {t('dashboard.backToDashboard')}
+      <Link href={`/dashboard?class=${session.classId}`} className="text-sm text-accent">
+        ← {t('dashboard.backToClass', { title: session.classTitle })}
       </Link>
 
       <header className="mt-3 flex flex-wrap items-end gap-x-6 gap-y-3 border-b border-line pb-4">

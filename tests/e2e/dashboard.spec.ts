@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openDemoSessionFromDashboard } from './demo-session';
 
 /**
  * Login (magic link, dev-mode stand-in — no email provider exists yet) and
@@ -76,9 +77,9 @@ test('a teacher logs in and sees a student\'s attempt on the dashboard', async (
   const href = await requestLoginLink(page, TEACHER_EMAIL);
   await page.goto(href);
   await expect(page.getByRole('heading', { name: 'Мої класи' })).toBeVisible();
-  await expect(page.getByText('Демонстраційний клас')).toBeVisible();
+  await expect(page.locator('li[data-class-id]').getByRole('heading', { name: 'Демонстраційний клас' })).toBeVisible();
 
-  await page.getByRole('link', { name: /DEMO01/ }).click();
+  await openDemoSessionFromDashboard(page);
   await expect(page.getByRole('heading', { name: 'Заняття DEMO01' })).toBeVisible();
   // Attempts are append-only (docs/AI_CONTEXT.md) — a retried test run adds a
   // row rather than replacing one, so this matches whichever comes first
@@ -134,7 +135,7 @@ test('the class table shows a student who has tried a task but never passed it',
 
   const href = await requestLoginLink(page, TEACHER_EMAIL);
   await page.goto(href);
-  await page.getByRole('link', { name: /DEMO01/ }).click();
+  await openDemoSessionFromDashboard(page);
   await expect(page.getByRole('heading', { name: 'Заняття DEMO01' })).toBeVisible();
 
   // One failed Check is "working", not yet "needs help" — but the shared
