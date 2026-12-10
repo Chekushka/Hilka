@@ -40,6 +40,12 @@ export default async function DashboardPage() {
           {t('dashboard.schoolComputersLink')}
         </Link>
       </p>
+      <p className="mt-1 text-sm text-ink-muted">
+        {t('dashboard.claudeAccessHint')}{' '}
+        <Link href="/tokens" className="text-accent">
+          {t('dashboard.claudeAccessLink')}
+        </Link>
+      </p>
 
       {classes.length === 0 ? (
         <p className="mt-4 text-ink-muted">{t('dashboard.empty')}</p>

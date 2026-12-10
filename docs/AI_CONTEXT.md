@@ -108,6 +108,8 @@ lib/
   seed/                  deterministic PRNG + task parameterization
   device/                the school-computer mark (school.ts pure, school-client.ts browser)
   game/                  the class race: points and standings from a session's attempts (race.ts, pure)
+  mcp/                   the MCP protocol (tools only, stateless JSON over HTTP) — pure; the tools
+                         themselves are app/api/mcp/tools.ts
   meta/                  XP, levels, topic progress and garden stages, derived from completed tasks;
                          the character's unlocks (character.ts)
   db/                    Drizzle schema, migrations, queries
@@ -148,6 +150,10 @@ teachers
 
 teacher_login_tokens
   id, teacher_id, token_hash, expires_at, used_at, created_at
+
+teacher_api_tokens
+  id, teacher_id, name, token_hash, prefix,  -- personal access tokens for /api/mcp ("MCP Access"):
+  created_at, last_used_at, revoked_at       --   stored hashed, shown once; prefix only for the list
 
 classes
   id, teacher_id, title,
@@ -334,6 +340,44 @@ after the response by `lib/auth/deliver-email.ts`). A new request is announced t
 nothing. A teacher who gains access (approved, re-enabled, or added directly) gets a link to
 `/login`, never a login link itself, since that expires in 15 minutes. Rejecting and disabling
 send nothing. Outside Vercel with no Resend settings the email is logged instead.
+
+## MCP Access
+
+Decided with the project owner: an assistant (Claude Code) may act **as a teacher** to prepare
+their classes' work from a description — choose tasks from the catalog, create a lesson or a
+homework, put particular students on a route, move a deadline, close a session. It does not author
+tasks or lessons: publishing needs the reference run in a browser ("Reference Solutions"), and the
+catalog is shared content, so that stays in the authoring UI and in `content/`.
+
+- **The endpoint** is `POST /api/mcp`, a route handler (rule 4), speaking the Model Context
+  Protocol over stateless Streamable HTTP: one JSON-RPC message in, plain JSON out, no SSE stream
+  and no session state — what a serverless function can offer. The protocol is
+  `lib/mcp/protocol.ts` (pure, hand-written: `initialize`, `ping`, `tools/list`, `tools/call`, and
+  an argument check against each tool's JSON Schema), the tools are `app/api/mcp/tools.ts`.
+- **The credential is a personal access token**, not the cookie: `Authorization: Bearer hilka_…`,
+  256 random bits, stored as a SHA-256 hash (`teacher_api_tokens`, `lib/auth/api-token.ts`,
+  `lib/db/api-tokens.ts`), shown once at `/tokens` with the `claude mcp add` command that uses it.
+  The teacher names and revokes tokens there (at most 10 active). A token whose teacher is no
+  longer `active` stops working on the next call, as the cookie does. Tokens are minted and
+  revoked **with the cookie only**, so a leaked token cannot mint another; and the endpoint reads
+  **only** the bearer token, never the cookie, so no page in the teacher's browser can make it act
+  for them. OAuth, which claude.ai and the desktop app's connectors expect, is not built — Claude
+  Code accepts a header, and that is what the owner uses.
+- **The same rules as the browser.** `create_session` and `update_session_routes` go through the
+  functions `POST /api/sessions` and the dashboard's routes editor call
+  (`lib/session/create-request.ts`'s `parseCreateSessionRequest`, `createSessionsForTeacher`,
+  `saveSessionRoutes`): own classes only, published tasks only, a task in one list only, students
+  from that roster only. The difference is in naming: the form only ever sends ids it was given,
+  an assistant names classes, tasks (by slug) and students — so the tools resolve names and
+  **refuse** what does not resolve, listing the choices, instead of silently dropping it.
+- **What the assistant sees**: the teacher's classes with the students' display names (the owner
+  agreed — routes are set by name; nothing new is stored, rule 8 is unchanged, but those names do
+  reach the assistant's provider), the published catalog with each task's lessons and whether it is
+  practice material (`findNonGradedTasks`), a task's text as the student sees it — never its
+  checks or reference solution — and the teacher's sessions.
+- **What it cannot do**: delete a session or anything recorded in one (that removes attempts —
+  a decision for the dashboard), touch another teacher's classes, author or publish content, or
+  read results (not built yet).
 
 ## Python Runner
 
@@ -792,6 +836,12 @@ own, each recording `$filename` and `$lineno`. A `'Sk.promise'` handler passed t
 `<stdin>.py` frame is the `input()` line (`lib/runner/suspension-line.ts`). The handler runs
 after `inputfun` returns, so the worker posts `input-request` in a microtask, once the line is
 known. Turtle calls never suspend, which is why this does not rescue `Segment.line`.
+
+**In the browser tests a teacher is logged in on `localhost`, not on the base URL.** Playwright's
+`baseURL` is `http://127.0.0.1:3000`, but `next start` builds `devLoginUrl` from its own idea of
+the origin, `http://localhost:3000`, so after the login link the teacher cookie belongs to
+`localhost`. A later `page.goto('/something')` lands on `127.0.0.1`, with no cookie, on the login
+page. Navigate by clicking, or with `new URL(path, page.url())`, as `tests/e2e/mcp.spec.ts` does.
 
 **Skulpt's error text is not CPython's.** The grade 8 archetype `input()` + `+ 1` gives
 `TypeError: cannot concatenate 'str' and 'int' objects`, where CPython 3 says `can only

@@ -152,6 +152,31 @@ export const teacherLoginTokens = pgTable('teacher_login_tokens', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 });
 
+/**
+ * A teacher's personal access tokens for the MCP endpoint (app/api/mcp,
+ * lib/auth/api-tokens.ts): an assistant acting as the teacher, with no
+ * browser and so no cookie. Stored hashed, like the login tokens; the raw
+ * value is shown once when minted. `prefix` is the token's first characters,
+ * kept so the teacher can tell tokens apart in the list. A revoked token stays
+ * as a row (`revoked_at`) so the list can say when it was revoked.
+ */
+export const teacherApiTokens = pgTable(
+  'teacher_api_tokens',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    teacherId: uuid('teacher_id')
+      .notNull()
+      .references(() => teachers.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    prefix: text('prefix').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true })
+  },
+  (table) => [index('teacher_api_tokens_teacher_idx').on(table.teacherId)]
+);
+
 export const classes = pgTable('classes', {
   id: uuid('id').primaryKey().defaultRandom(),
   teacherId: uuid('teacher_id')
