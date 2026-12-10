@@ -87,6 +87,12 @@ test('the projector, a link to one task, a drag task and the class race', async 
   await student.getByRole('button', { name: /Пропуск 2: else/ }).click();
   await expect(tray.getByRole('button', { name: 'Картка else' })).toBeVisible();
   await tray.getByRole('button', { name: 'Картка else' }).click();
+  // A slow server: the attempt is stored well after the room shows «Готово!»,
+  // and the race card must still pick it up (AI_CONTEXT.md, Gotchas).
+  await student.route('**/api/attempts', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await route.continue();
+  });
   await student.getByRole('button', { name: 'Здати' }).click();
   await expect(student.getByRole('heading', { name: 'Готово!' })).toBeVisible({ timeout: 20_000 });
 

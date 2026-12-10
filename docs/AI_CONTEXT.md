@@ -1014,7 +1014,10 @@ a student's browser right after the result can cancel that request on a slow run
 then asserts about stored attempts (similar code, grades, late marks) silently has one student
 fewer — `homework.spec.ts`'s facts test failed in CI exactly so, with Тарас's renamed copy never
 stored and nobody's code «схожий». Wait for the `/api/attempts` response before closing the page
-(`attemptStored` and `checkAndPass` in `tests/e2e/homework.spec.ts`).
+(`attemptStored` and `checkAndPass` in `tests/e2e/homework.spec.ts`). The room itself has the same trap: the class
+race card re-read its board when the room's attempt list grew, which is before the attempt is
+stored, so it showed the old points until its next 10 s poll (`classroom-extras.spec.ts` failed in
+CI so). It now re-reads when `POST /api/attempts` answers.
 
 **Playwright's `keyboard.insertText` is a paste to the paste guard.** CodeMirror sees it as one typed
 insertion of the whole string — exactly what a phone keyboard's clipboard strip produces — so in a
