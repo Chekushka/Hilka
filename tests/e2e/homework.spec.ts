@@ -56,6 +56,8 @@ async function buildHomework(
   for (const title of improvement) {
     await page.getByRole('button', { name: `Завдання для покращення оцінки: ${title}` }).click();
   }
+  // Programs go in with insertText, which a session refusing pastes refuses too (AI_CONTEXT.md, Gotchas).
+  await page.getByTestId('builder-allow-paste').check();
   await page.getByRole('button', { name: 'Створити заняття' }).click();
   await expect(page.getByText('Заняття створено. Код для учнів:')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText(/^Здати до:/)).toBeVisible();
@@ -226,6 +228,8 @@ test('a graded lesson keeps a task locked to its first Check across a reload', a
   await page.getByLabel('Режим').selectOption('graded');
   await page.locator('#taskSearch').fill(MAIN);
   await page.getByRole('listitem').filter({ has: page.getByText(MAIN, { exact: true }) }).getByRole('checkbox').check();
+  // Programs go in with insertText, which a session refusing pastes refuses too (AI_CONTEXT.md, Gotchas).
+  await page.getByTestId('builder-allow-paste').check();
   await page.getByRole('button', { name: 'Створити заняття' }).click();
   await expect(page.getByText('Заняття створено. Код для учнів:')).toBeVisible({ timeout: 10_000 });
   const code = ((await page.locator('p.font-mono.text-2xl').textContent()) ?? '').trim();
@@ -466,6 +470,8 @@ test('a pool gives each student their own tasks in their own order, and the serv
   await page.getByLabel('Перемішати порядок завдань').check();
   await page.getByLabel('Скільки завдань дістається кожному учню').fill('2');
   await expect(page.getByTestId('pool-note')).toHaveText('Кожен учень отримає 2 з 3 завдань — свій набір, завжди той самий.');
+  // Programs go in with insertText, which a session refusing pastes refuses too (AI_CONTEXT.md, Gotchas).
+  await page.getByTestId('builder-allow-paste').check();
   await page.getByRole('button', { name: 'Створити заняття' }).click();
   await expect(page.getByText('Заняття створено. Код для учнів:')).toBeVisible({ timeout: 10_000 });
   const code = ((await page.locator('p.font-mono.text-2xl').textContent()) ?? '').trim();
@@ -540,6 +546,8 @@ test('fix and fill tasks give each student their own variant, checked against th
     await item.getByRole('checkbox').check();
   }
   await expect(page.getByTestId('variant-count')).toContainText('Індивідуальні варіанти: 2 з 2');
+  // Programs go in with insertText, which a session refusing pastes refuses too (AI_CONTEXT.md, Gotchas).
+  await page.getByTestId('builder-allow-paste').check();
   await page.getByRole('button', { name: 'Створити заняття' }).click();
   await expect(page.getByText('Заняття створено. Код для учнів:')).toBeVisible({ timeout: 10_000 });
   const code = ((await page.locator('p.font-mono.text-2xl').textContent()) ?? '').trim();

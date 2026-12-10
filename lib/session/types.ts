@@ -49,6 +49,8 @@ export interface JoinedSession {
   dueAt: string | null;
   /** The class race is on (lib/game/race.ts): the room shows the leaderboard card. */
   game: boolean;
+  /** Pasting code into the editor is allowed; when not, it is refused (lib/task/paste-guard.ts). */
+  allowPaste: boolean;
 }
 
 /** One of the student's own attempts, as the room reads them back (`GET /api/sessions/[code]/me`). */

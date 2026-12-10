@@ -76,7 +76,7 @@ async function main() {
   if (openSession) {
     await db
       .update(sessions)
-      .set({ code: DEMO_SESSION_CODE, taskIds })
+      .set({ code: DEMO_SESSION_CODE, taskIds, allowPaste: true })
       .where(eq(sessions.id, openSession.id));
     console.log(`session: ${DEMO_SESSION_CODE} (updated)`);
   } else {
@@ -86,7 +86,10 @@ async function main() {
       mode: 'practice',
       taskIds,
       hintsEnabled: true,
-      shuffle: false
+      shuffle: false,
+      // The browser specs enter programs with insertText, which a session
+      // refusing pastes refuses too (AI_CONTEXT.md, Gotchas).
+      allowPaste: true
     });
     console.log(`session: ${DEMO_SESSION_CODE} (created)`);
   }

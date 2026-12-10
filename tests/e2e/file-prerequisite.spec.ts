@@ -84,6 +84,8 @@ test('the session builder warns about a file task with nothing before it, and a 
   await expect(page.getByText('обрано: 5')).toBeVisible();
   await expect(warning).toHaveCount(0);
 
+  // Programs go in with insertText, which a session refusing pastes refuses too (AI_CONTEXT.md, Gotchas).
+  await page.getByTestId('builder-allow-paste').check();
   await page.getByRole('button', { name: 'Створити заняття' }).click();
   await expect(page.getByText('Заняття створено. Код для учнів:')).toBeVisible({ timeout: 10_000 });
   const code = ((await page.locator('p.font-mono.text-2xl').textContent()) ?? '').trim();

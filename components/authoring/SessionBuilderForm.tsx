@@ -153,6 +153,8 @@ export function SessionBuilderForm({ classes, initialClassId, tasks, lessons }: 
   // The class race (lib/game/race.ts): a lesson only.
   const [game, setGame] = useState(false);
   const [shuffle, setShuffle] = useState(false);
+  // Pasting code into the editor (lib/task/paste-guard.ts): refused unless the teacher allows it.
+  const [allowPaste, setAllowPaste] = useState(false);
   // Each student gets this many of the chosen tasks (lib/seed/assignment.ts); empty for all.
   const [poolSize, setPoolSize] = useState('');
   const [saving, setSaving] = useState(false);
@@ -271,7 +273,8 @@ export function SessionBuilderForm({ classes, initialClassId, tasks, lessons }: 
         supportTaskIds: routeTaskIds.support,
         extensionTaskIds: routeTaskIds.extension,
         studentRoutes: multiClass ? {} : studentRoutes,
-        game: !homework && game
+        game: !homework && game,
+        allowPaste
       })
     });
 
@@ -525,6 +528,19 @@ export function SessionBuilderForm({ classes, initialClassId, tasks, lessons }: 
         <label className="flex items-center gap-2 text-sm text-ink">
           <input type="checkbox" checked={shuffle} onChange={(event) => setShuffle(event.target.checked)} />
           {t('sessionBuilder.shuffleLabel')}
+        </label>
+        <label className="flex items-start gap-2 text-sm text-ink">
+          <input
+            type="checkbox"
+            checked={allowPaste}
+            onChange={(event) => setAllowPaste(event.target.checked)}
+            className="mt-0.5"
+            data-testid="builder-allow-paste"
+          />
+          <span>
+            {t('sessionBuilder.allowPasteLabel')}
+            <span className="block text-xs text-ink-muted">{t('sessionBuilder.allowPasteNote')}</span>
+          </span>
         </label>
         {!homework && (
           <label className="flex items-start gap-2 text-sm text-ink">

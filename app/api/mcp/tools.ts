@@ -209,6 +209,7 @@ function describeSession(session: TeacherSessionDetail, origin: string) {
     open: session.open,
     dueAt: session.dueAt,
     race: session.game,
+    allowPaste: session.allowPaste,
     shuffle: session.assignment.shuffle,
     poolSize: session.assignment.poolSize,
     tasks: titles(session.tasks),
@@ -454,7 +455,12 @@ export const MCP_TOOLS: McpTool<McpContext>[] = [
         supportTasks: taskRefs('Extra tasks for the support (step-by-step) route.'),
         extensionTasks: taskRefs('Extra tasks for the extension (go-deeper) route.'),
         studentRoutes: studentRoutesSchema,
-        race: { type: 'boolean', description: 'Lessons only: the opt-in class leaderboard. Default false.' }
+        race: { type: 'boolean', description: 'Lessons only: the opt-in class leaderboard. Default false.' },
+        allowPaste: {
+          type: 'boolean',
+          description:
+            'Let students paste code from outside the editor. Default false: pasted code is refused and has to be typed.'
+        }
       },
       required: ['classes', 'tasks'],
       additionalProperties: false
@@ -528,7 +534,8 @@ export const MCP_TOOLS: McpTool<McpContext>[] = [
         supportTaskIds: lists.supportTasks.ids,
         extensionTaskIds: lists.extensionTasks.ids,
         studentRoutes,
-        game: args.race === true
+        game: args.race === true,
+        allowPaste: args.allowPaste === true
       });
       if (!request) return fail('The session settings are not valid.');
 

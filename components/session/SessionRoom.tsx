@@ -701,6 +701,7 @@ export function SessionRoom({ code, session, initialTaskId = null }: SessionRoom
           key={selectedTask.id}
           task={selectedTask}
           hintsEnabled={session.hintsEnabled}
+          blockPaste={!session.allowPaste}
           draftScope={sessionDraftScope(code, student.id)}
           next={next}
           onSubmitAttempt={(outcome) => submitAttempt(selectedTask.id, selectedTask.version, outcome)}

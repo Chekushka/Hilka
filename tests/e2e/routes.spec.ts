@@ -77,6 +77,8 @@ test('a teacher gives two students their own routes; each sees only theirs', asy
   await expect(bankItem(page, EXTENSION).getByRole('checkbox')).toBeChecked();
   await expect(page.getByText('обрано: 1')).toBeVisible();
 
+  // Programs go in with insertText, which a session refusing pastes refuses too (AI_CONTEXT.md, Gotchas).
+  await page.getByTestId('builder-allow-paste').check();
   await page.getByRole('button', { name: 'Створити заняття' }).click();
   await expect(page.getByText('Заняття створено. Код для учнів:')).toBeVisible({ timeout: 10_000 });
   const code = ((await page.locator('p.font-mono.text-2xl').textContent()) ?? '').trim();
@@ -144,6 +146,8 @@ test('routes set after the session was created reach the student, and only that 
   await page.getByRole('link', { name: 'Нове заняття' }).click();
   await page.locator('#class').selectOption({ label: 'Демонстраційний клас' });
   await pick(page, 'квадрат', MAIN);
+  // Programs go in with insertText, which a session refusing pastes refuses too (AI_CONTEXT.md, Gotchas).
+  await page.getByTestId('builder-allow-paste').check();
   await page.getByRole('button', { name: 'Створити заняття' }).click();
   await expect(page.getByText('Заняття створено. Код для учнів:')).toBeVisible({ timeout: 10_000 });
   const code = ((await page.locator('p.font-mono.text-2xl').textContent()) ?? '').trim();

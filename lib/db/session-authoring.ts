@@ -177,6 +177,8 @@ export interface CreateSessionInput {
   studentRoutes?: StudentRoutes;
   /** The class race (lib/game/race.ts); lessons only. */
   game?: boolean;
+  /** Pasting into the code editor is allowed (lib/task/paste-guard.ts); refused unless true. */
+  allowPaste?: boolean;
 }
 
 /**
@@ -211,7 +213,8 @@ export async function createSession(
         supportTaskIds: input.supportTaskIds ?? [],
         extensionTaskIds: input.extensionTaskIds ?? [],
         studentRoutes: input.studentRoutes ?? {},
-        game: input.game ?? false
+        game: input.game ?? false,
+        allowPaste: input.allowPaste ?? false
       })
       .onConflictDoNothing()
       .returning({ id: sessions.id, code: sessions.code });
@@ -295,7 +298,8 @@ export async function createSessionsForTeacher(
     extensionTaskIds,
     studentRoutes,
     // A race is a lesson in class; homework is worked alone over days.
-    game: !homework && request.game
+    game: !homework && request.game,
+    allowPaste: request.allowPaste
   };
   const created = await createSessions(request.classIds.map((classId) => ({ classId, ...settings })));
   return { ok: true, sessions: created.map((session, index) => ({ ...session, classId: request.classIds[index] })) };

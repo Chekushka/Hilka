@@ -57,6 +57,8 @@ export interface TeacherSessionDetail {
   routes: { support: SessionTaskSummary[]; extension: SessionTaskSummary[]; studentRoutes: StudentRoutes };
   /** The class race is on (lib/game/race.ts). */
   game: boolean;
+  /** Pasting code into the editor is allowed (lib/task/paste-guard.ts). */
+  allowPaste: boolean;
 }
 
 /** A class check of a homework, as the homework's page lists it. */
@@ -117,7 +119,8 @@ export async function getSessionForTeacher(
       extension: await taskSummaries(db, row.session.extensionTaskIds),
       studentRoutes: row.session.studentRoutes
     },
-    game: row.session.game
+    game: row.session.game,
+    allowPaste: row.session.allowPaste
   };
 }
 
@@ -228,7 +231,8 @@ export async function getOpenSessionByCode(code: string): Promise<JoinedSession 
     timeLimitS: row.session.timeLimitS,
     assignment: { poolSize: row.session.poolSize, shuffle: row.session.shuffle },
     dueAt: row.session.dueAt?.toISOString() ?? null,
-    game: row.session.game
+    game: row.session.game,
+    allowPaste: row.session.allowPaste
   };
 }
 
@@ -341,6 +345,14 @@ export async function setSessionGame(sessionId: string, teacherId: string, game:
     .update(sessions)
     .set({ game })
     .where(and(eq(sessions.id, id), eq(sessions.kind, 'lesson')));
+  return true;
+}
+
+/** Allows or refuses pasting code into the editor (lib/task/paste-guard.ts), for any kind of session. Open rooms pick it up when they reload. */
+export async function setSessionAllowPaste(sessionId: string, teacherId: string, allowPaste: boolean): Promise<boolean> {
+  const id = await ownedSessionId(sessionId, teacherId);
+  if (!id) return false;
+  await getDb().update(sessions).set({ allowPaste }).where(eq(sessions.id, id));
   return true;
 }
 

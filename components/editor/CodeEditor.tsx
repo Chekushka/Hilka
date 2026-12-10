@@ -18,14 +18,20 @@
  * keyboard has no Tab, and Python cannot be written without indentation, and
  * the brackets, colon and quotes sit two layers deep in its symbol pages.
  * The keys never take the focus, so the on-screen keyboard stays open.
+ *
+ * `blockPaste` (a session where the teacher has not allowed pasting) refuses
+ * code brought in from outside — a paste, a drop, or a phone keyboard's
+ * clipboard — and says why for a few seconds. The student's own code can
+ * still be moved around: lib/task/paste-guard.ts decides which is which.
  */
-import { useEffect, useRef, type PointerEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore, indentWithTab } from '@codemirror/commands';
 import { python } from '@codemirror/lang-python';
 import { indentUnit } from '@codemirror/language';
 import { EditorState, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, EditorView, keymap, lineNumbers, type DecorationSet } from '@codemirror/view';
 import { t } from '@/lib/i18n';
+import { blocksInsertion, rememberSnippet } from '@/lib/task/paste-guard';
 
 /** One highlighted line, moved or cleared by its effect; `null` clears it. */
 function lineHighlight(className: string) {
@@ -100,6 +106,18 @@ interface CodeEditorProps {
    * or a drop, null otherwise (lib/task/activity.ts counts these — counts only).
    */
   onActivity?: (change: { pasted: string | null }) => void;
+  /** Refuse code pasted, dropped or keyboard-inserted from outside the editor (`sessions.allow_paste` off). */
+  blockPaste?: boolean;
+}
+
+/** How long the "type it yourself" note stays after a refused paste. */
+const PASTE_NOTICE_MS = 6000;
+
+/** What a copy or cut takes: the selection, or the whole line for an empty one (as CodeMirror copies it). */
+function copiedText(state: EditorState): string {
+  return state.selection.ranges
+    .map((range) => (range.empty ? state.doc.lineAt(range.head).text : state.sliceDoc(range.from, range.to)))
+    .join('\n');
 }
 
 export function CodeEditor({
@@ -110,19 +128,31 @@ export function CodeEditor({
   readOnly = false,
   ariaLabel,
   variant = 'boxed',
-  onActivity
+  onActivity,
+  blockPaste = false
 }: CodeEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   const onActivityRef = useRef(onActivity);
+  const blockPasteRef = useRef(blockPaste);
+  // Text copied or cut from this editor, which may be pasted back.
+  const ownSnippetsRef = useRef<string[]>([]);
+  const [pasteRefused, setPasteRefused] = useState(0);
 
   // The editor is created once and keeps its own document, so the change
   // handlers are reached through refs rather than rebuilding the view.
   useEffect(() => {
     onChangeRef.current = onChange;
     onActivityRef.current = onActivity;
-  }, [onChange, onActivity]);
+    blockPasteRef.current = blockPaste;
+  }, [onChange, onActivity, blockPaste]);
+
+  useEffect(() => {
+    if (pasteRefused === 0) return;
+    const timer = setTimeout(() => setPasteRefused(0), PASTE_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [pasteRefused]);
 
   useEffect(() => {
     if (!host.current) return;
@@ -141,6 +171,31 @@ export function CodeEditor({
         EditorState.readOnly.of(readOnly),
         EditorView.contentAttributes.of({ 'aria-label': ariaLabel }),
         EditorView.editorAttributes.of({ class: variant === 'fill' ? 'cm-fill' : '' }),
+        EditorView.domEventHandlers({
+          copy: (_event, editor) => {
+            ownSnippetsRef.current = rememberSnippet(ownSnippetsRef.current, copiedText(editor.state));
+            return false;
+          },
+          cut: (_event, editor) => {
+            ownSnippetsRef.current = rememberSnippet(ownSnippetsRef.current, copiedText(editor.state));
+            return false;
+          }
+        }),
+        // Every way text enters through the user — paste, drop, typing, the
+        // keyboard's composition — is a transaction marked `input…`; undo, the
+        // key bar and indenting are not, and are never judged.
+        EditorState.transactionFilter.of((transaction) => {
+          if (!blockPasteRef.current || !transaction.docChanged || !transaction.isUserEvent('input')) return transaction;
+          const pasted = transaction.isUserEvent('input.paste') || transaction.isUserEvent('input.drop');
+          const doc = transaction.startState.doc.toString();
+          let refused = false;
+          transaction.changes.iterChanges((_a, _b, _c, _d, text) => {
+            if (!refused && blocksInsertion({ text: text.toString(), pasted }, doc, ownSnippetsRef.current)) refused = true;
+          });
+          if (!refused) return transaction;
+          setPasteRefused((n) => n + 1);
+          return [];
+        }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             onChangeRef.current(update.state.doc.toString());
@@ -181,12 +236,23 @@ export function CodeEditor({
     editor.dispatch({ effects });
   }, [inputLineNumber]);
 
+  const notice = pasteRefused > 0 && (
+    <p role="status" data-testid="paste-blocked" className="flex-none border-y-2 border-attention bg-surface px-4 py-2 text-base text-ink">
+      {t('editor.pasteBlocked')}
+    </p>
+  );
   if (variant === 'boxed') {
-    return <div ref={host} className="overflow-hidden rounded-md border border-line" />;
+    return (
+      <>
+        {notice}
+        <div ref={host} className="overflow-hidden rounded-md border border-line" />
+      </>
+    );
   }
   return (
     <>
       {!readOnly && <KeyBar view={view} />}
+      {notice}
       <div ref={host} className="min-h-0 flex-1 overflow-hidden" />
     </>
   );

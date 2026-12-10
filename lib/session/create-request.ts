@@ -31,6 +31,8 @@ export interface CreateSessionRequest {
   studentRoutes: unknown;
   /** The class race (lib/game/race.ts); ignored for homework. */
   game: boolean;
+  /** Pasting code into the editor is allowed (lib/task/paste-guard.ts); off unless sent as true. */
+  allowPaste: boolean;
 }
 
 const isIdList = (value: unknown): value is string[] =>
@@ -79,6 +81,7 @@ export function parseCreateSessionRequest(body: unknown): CreateSessionRequest |
   if (!improvementTaskIds || !supportTaskIds || !extensionTaskIds) return null;
   if (!(b.studentRoutes === undefined || (typeof b.studentRoutes === 'object' && b.studentRoutes !== null))) return null;
   if (!(b.game === undefined || typeof b.game === 'boolean')) return null;
+  if (!(b.allowPaste === undefined || typeof b.allowPaste === 'boolean')) return null;
 
   return {
     classIds: [...new Set(classIds)],
@@ -94,6 +97,7 @@ export function parseCreateSessionRequest(body: unknown): CreateSessionRequest |
     supportTaskIds,
     extensionTaskIds,
     studentRoutes: b.studentRoutes ?? {},
-    game: b.game === true
+    game: b.game === true,
+    allowPaste: b.allowPaste === true
   };
 }

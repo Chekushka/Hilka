@@ -172,6 +172,8 @@ sessions
   student_routes jsonb,                    -- { [roster id]: 'support' | 'extension' } — see "Routes"
   game bool,                               -- lessons only: the class race (lib/game/race.ts) — points
                                            --   for solved tasks and a leaderboard; never part of a grade
+  allow_paste bool,                        -- false (the default): the code editor refuses code pasted from
+                                           --   outside it (lib/task/paste-guard.ts)
   opens_at, closes_at, due_at, created_at
 
 progress_codes
@@ -656,7 +658,12 @@ v1, mitigated rather than solved:
 2. **Task shuffling and per-student pools** in any session (`lib/seed/assignment.ts`, seeded like
    variants): each student may get K of the N tasks, in their own order. The server holds a
    student to their own tasks.
-3. **Behavioural facts** on homework attempts: the largest paste and the edit count, counts only
+3. **Pasting refused** in every session unless the teacher allows it (`sessions.allow_paste`,
+   decided with the project owner after grade 9 pasted whole programs). The code editor refuses
+   text pasted, dropped or inserted at once from outside it; the student's own code still moves
+   (`lib/task/paste-guard.ts`). It makes copying cost typing — which is the point, since typing a
+   program is where reading it starts — and does not stop retyping from a phone.
+4. **Behavioural facts** on homework attempts: the largest paste and the edit count, counts only
    (`lib/task/activity.ts`). With similar code and constructs not taught yet, they are shown to
    the teacher as facts (docs/HOMEWORK.md, section 5a). The teacher decides. The system never
    accuses anyone.
@@ -668,7 +675,7 @@ serverless function re-running the declarative checks on final submission (cold 
 acceptable once per task, not per run). The architecture is already shaped for this — checks are
 data and the evaluator is isomorphic. Do not introduce anything that breaks that.
 
-4. **File-delivery tasks add their own threat.** A file is easier to pass around than typed code
+5. **File-delivery tasks add their own threat.** A file is easier to pass around than typed code
    — forwarding a `.py` attachment costs nothing, where copying code by hand at least costs
    effort. Mitigations are the same parameterized-variant mechanism as above (a passed-around
    file still carries the sender's seed, and their output will not match the receiver's task),
@@ -1008,3 +1015,10 @@ then asserts about stored attempts (similar code, grades, late marks) silently h
 fewer — `homework.spec.ts`'s facts test failed in CI exactly so, with Тарас's renamed copy never
 stored and nobody's code «схожий». Wait for the `/api/attempts` response before closing the page
 (`attemptStored` and `checkAndPass` in `tests/e2e/homework.spec.ts`).
+
+**Playwright's `keyboard.insertText` is a paste to the paste guard.** CodeMirror sees it as one typed
+insertion of the whole string — exactly what a phone keyboard's clipboard strip produces — so in a
+session that does not allow pasting (`sessions.allow_paste`, the default) the program never reaches
+the editor and the spec fails later, at a Check that tests an empty program. A spec that enters
+programs that way in a session creates it with pasting allowed (`builder-allow-paste`, or
+`allowPaste: true` through the API); `keyboard.type` is unaffected, but auto-indents on Enter.

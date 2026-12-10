@@ -1,0 +1,1 @@
+ALTER TABLE "sessions" ADD COLUMN "allow_paste" boolean DEFAULT false NOT NULL;
