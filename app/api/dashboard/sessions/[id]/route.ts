@@ -8,17 +8,8 @@
  */
 import { NextResponse } from 'next/server';
 import { getCurrentTeacher } from '@/lib/auth/current-teacher';
-import { filterToPublishedTaskIds } from '@/lib/db/session-authoring';
-import {
-  closeSession,
-  deleteSession,
-  getSessionForTeacher,
-  setSessionDueAt,
-  setSessionGame,
-  setSessionRoutes
-} from '@/lib/db/sessions';
+import { closeSession, deleteSession, saveSessionRoutes, setSessionDueAt, setSessionGame } from '@/lib/db/sessions';
 import { isUuid } from '@/lib/lessons/authoring';
-import { cleanStudentRoutes } from '@/lib/session/routes';
 
 type Body =
   | { action: 'close' }
@@ -58,32 +49,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         ? await setSessionDueAt(id, teacher.id, new Date(body.dueAt))
         : body.action === 'game'
           ? await setSessionGame(id, teacher.id, body.on)
-          : await saveRoutes(id, teacher.id, body);
+          : await saveSessionRoutes(id, teacher.id, body);
   return done ? NextResponse.json({ ok: true }) : NextResponse.json({ error: 'not_found' }, { status: 404 });
-}
-
-/**
- * The same cleaning as at creation (`POST /api/sessions`): published tasks
- * only, never a main or improvement task nor the other route's, and students
- * on this class's roster on a route that has tasks.
- */
-async function saveRoutes(
-  sessionId: string,
-  teacherId: string,
-  body: Extract<Body, { action: 'routes' }>
-): Promise<boolean> {
-  if (!isUuid(sessionId)) return false;
-  const session = await getSessionForTeacher(sessionId, teacherId);
-  if (!session || !session.open || session.kind === 'check') return false;
-  const taken = new Set([...session.tasks, ...session.improvementTasks].map((task) => task.id));
-  const supportTaskIds = (await filterToPublishedTaskIds(body.supportTaskIds)).filter((taskId) => !taken.has(taskId));
-  supportTaskIds.forEach((taskId) => taken.add(taskId));
-  const extensionTaskIds = (await filterToPublishedTaskIds(body.extensionTaskIds)).filter((taskId) => !taken.has(taskId));
-  const studentRoutes = cleanStudentRoutes(body.studentRoutes, new Set(session.roster.map((student) => student.id)), {
-    support: supportTaskIds,
-    extension: extensionTaskIds
-  });
-  return setSessionRoutes(sessionId, teacherId, { supportTaskIds, extensionTaskIds, studentRoutes });
 }
 
 export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {

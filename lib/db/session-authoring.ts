@@ -7,11 +7,13 @@
 import { randomInt } from 'node:crypto';
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { SESSION_CODE_ALPHABET, SESSION_CODE_LENGTH } from '@/lib/session/code';
-import type { StudentRoutes } from '@/lib/session/routes';
+import type { CreateSessionRequest } from '@/lib/session/create-request';
+import { cleanStudentRoutes, type StudentRoutes } from '@/lib/session/routes';
 import type { SessionKind, SessionMode } from '@/lib/session/types';
 import { isFileDelivery } from '@/lib/task/prerequisite';
 import { normalizeTags, type TaskTag } from '@/lib/task/tags';
 import type { TaskType } from '@/lib/task/types';
+import { getClassWithRosterForTeacher } from './classes';
 import { getDb, type Executor } from './client';
 import { classes, sessions, tasks, topics } from './schema';
 
@@ -228,4 +230,72 @@ export async function createSessions(inputs: CreateSessionInput[]): Promise<{ id
     for (const input of inputs) created.push(await createSession(input, tx));
     return created;
   });
+}
+
+export type CreateSessionsOutcome =
+  | { ok: true; sessions: { id: string; code: string; classId: string }[] }
+  | { ok: false; error: 'unknown_class' | 'no_tasks' | 'no_deadline' };
+
+/**
+ * A teacher's request to create a session, checked against the database and
+ * written — what POST /api/sessions and the MCP `create_session` tool share.
+ * Scoped to classes the teacher owns. Several classes make one session per
+ * class, all or none: the same tasks and settings, each class with its own
+ * code, roster and results. Route tasks go to every class; the students on
+ * routes are kept only for a single class, since they name one roster's students.
+ */
+export async function createSessionsForTeacher(
+  teacherId: string,
+  request: CreateSessionRequest
+): Promise<CreateSessionsOutcome> {
+  const ownClasses = await Promise.all(request.classIds.map((id) => getClassWithRosterForTeacher(id, teacherId)));
+  if (ownClasses.some((klass) => klass === null)) return { ok: false, error: 'unknown_class' };
+  const single = ownClasses.length === 1 ? ownClasses[0] : null;
+
+  // The request is untrusted (CLAUDE.md, "Cheating and Trust") — a task id that
+  // is not actually published (deleted, unpublished, typo'd) is silently dropped
+  // rather than stored and breaking the join flow later.
+  const taskIds = await filterToPublishedTaskIds(request.taskIds);
+  if (taskIds.length === 0) return { ok: false, error: 'no_tasks' };
+
+  // Homework is always graded, has a deadline and no exam clock (docs/HOMEWORK.md);
+  // an improvement task is never also a main task.
+  const homework = request.kind === 'homework';
+  if (homework && !request.dueAt) return { ok: false, error: 'no_deadline' };
+  const improvementTaskIds = homework
+    ? (await filterToPublishedTaskIds(request.improvementTaskIds)).filter((id) => !taskIds.includes(id))
+    : [];
+
+  // A task sits in one place in a session: a route never repeats a main or improvement task, nor the other route's.
+  // With several classes nobody is on a route yet — the teacher picks them on each session's page afterwards.
+  const taken = new Set([...taskIds, ...improvementTaskIds]);
+  const supportTaskIds = (await filterToPublishedTaskIds(request.supportTaskIds)).filter((id) => !taken.has(id));
+  supportTaskIds.forEach((id) => taken.add(id));
+  const extensionTaskIds = (await filterToPublishedTaskIds(request.extensionTaskIds)).filter((id) => !taken.has(id));
+  const studentRoutes = single
+    ? cleanStudentRoutes(request.studentRoutes, new Set(single.students.map((student) => student.id)), {
+        support: supportTaskIds,
+        extension: extensionTaskIds
+      })
+    : {};
+
+  const settings: Omit<CreateSessionInput, 'classId'> = {
+    mode: homework ? 'graded' : request.mode,
+    kind: homework ? 'homework' : 'lesson',
+    taskIds,
+    improvementTaskIds,
+    timeLimitS: homework ? null : request.timeLimitS,
+    hintsEnabled: request.hintsEnabled,
+    shuffle: request.shuffle,
+    // A pool as large as the list is no pool at all.
+    poolSize: request.poolSize && request.poolSize < taskIds.length ? request.poolSize : null,
+    dueAt: homework && request.dueAt ? new Date(request.dueAt) : null,
+    supportTaskIds,
+    extensionTaskIds,
+    studentRoutes,
+    // A race is a lesson in class; homework is worked alone over days.
+    game: !homework && request.game
+  };
+  const created = await createSessions(request.classIds.map((classId) => ({ classId, ...settings })));
+  return { ok: true, sessions: created.map((session, index) => ({ ...session, classId: request.classIds[index] })) };
 }

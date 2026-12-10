@@ -8,7 +8,9 @@ import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { findStudent, seedKeyOf, type RosterStudent } from '@/lib/classes/roster';
 import type { SessionRules } from '@/lib/homework/rules';
 import { assignTasks, type AssignmentRule } from '@/lib/seed';
+import { isUuid } from '@/lib/lessons/authoring';
 import {
+  cleanStudentRoutes,
   routeOf,
   routeTaskIdsFor,
   routeTasksFirst,
@@ -26,6 +28,7 @@ import type {
 import { isFileDelivery } from '@/lib/task/prerequisite';
 import { getDb, type Database, type Executor } from './client';
 import { attempts, classes, sessions, tasks } from './schema';
+import { filterToPublishedTaskIds } from './session-authoring';
 import { orderSessionTasks } from './session-mapping';
 
 export interface TeacherSessionDetail {
@@ -371,6 +374,33 @@ export async function setSessionRoutes(
     .where(and(eq(sessions.id, id), ne(sessions.kind, 'check'), isNull(sessions.closesAt)))
     .returning({ id: sessions.id });
   return updated.length > 0;
+}
+
+/**
+ * A teacher's new routes for an open session, cleaned exactly as at creation
+ * (lib/db/session-authoring.ts, `createSessionsForTeacher`) — published tasks
+ * only, never a main or improvement task nor the other route's, and students on
+ * this class's roster on a route that has tasks — then saved. The dashboard's
+ * routes editor and the MCP `update_session_routes` tool both come here. False
+ * when the session is not this teacher's, is closed, or is a class check.
+ */
+export async function saveSessionRoutes(
+  sessionId: string,
+  teacherId: string,
+  routes: { supportTaskIds: string[]; extensionTaskIds: string[]; studentRoutes: unknown }
+): Promise<boolean> {
+  if (!isUuid(sessionId)) return false;
+  const session = await getSessionForTeacher(sessionId, teacherId);
+  if (!session || !session.open || session.kind === 'check') return false;
+  const taken = new Set([...session.tasks, ...session.improvementTasks].map((task) => task.id));
+  const supportTaskIds = (await filterToPublishedTaskIds(routes.supportTaskIds)).filter((taskId) => !taken.has(taskId));
+  supportTaskIds.forEach((taskId) => taken.add(taskId));
+  const extensionTaskIds = (await filterToPublishedTaskIds(routes.extensionTaskIds)).filter((taskId) => !taken.has(taskId));
+  const studentRoutes = cleanStudentRoutes(routes.studentRoutes, new Set(session.roster.map((student) => student.id)), {
+    support: supportTaskIds,
+    extension: extensionTaskIds
+  });
+  return setSessionRoutes(sessionId, teacherId, { supportTaskIds, extensionTaskIds, studentRoutes });
 }
 
 /**
