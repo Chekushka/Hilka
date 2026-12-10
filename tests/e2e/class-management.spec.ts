@@ -186,6 +186,56 @@ test('renaming a student keeps their results; sessions and the class can be dele
   await expect(classCard(page, className)).toHaveCount(0);
 });
 
+test('the dashboard goes to one class at a time and keeps the order the teacher chose', async ({ page }) => {
+  await loginAsTeacher(page);
+  const stamp = Date.now();
+  // Titles past «Демонстраційний клас», which other specs expect first in the session builder.
+  const tenth = `Тестовий клас ${stamp} 10`;
+  const ninth = `Тестовий клас ${stamp} 9`;
+  const nav = page.getByRole('navigation', { name: 'Класи' });
+  const chipTitles = async () =>
+    (await nav.getByRole('link').allTextContents()).filter((title) => title.includes(String(stamp)));
+
+  // A new class opens on its own: its chip is the current one, and it is the only card.
+  await createClass(page, tenth, ['Іван'], '7 клас');
+  await expect(nav.getByRole('link', { name: tenth })).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('li[data-class-id]')).toHaveCount(1);
+  await expect(classCard(page, tenth)).toBeVisible();
+  await createClass(page, ninth, ['Марія'], '9 клас');
+
+  // By name, numbers read as numbers: 9 before 10.
+  await go(page, '/dashboard');
+  await expect(nav.getByRole('link', { name: 'Усі класи' })).toHaveAttribute('aria-current', 'page');
+  expect(await chipTitles()).toEqual([ninth, tenth]);
+
+  // By grade: the 7th-grade class first, and the choice outlives a reload.
+  await page.getByRole('button', { name: 'За паралеллю' }).click();
+  await expect(page.getByRole('button', { name: 'За паралеллю' })).toHaveAttribute('aria-pressed', 'true');
+  expect(await chipTitles()).toEqual([tenth, ninth]);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'За паралеллю' })).toHaveAttribute('aria-pressed', 'true');
+
+  // A chip shows that class alone; a class's page leads back to it.
+  await nav.getByRole('link', { name: ninth }).click();
+  await expect(page.locator('li[data-class-id]')).toHaveCount(1);
+  await expect(classCard(page, ninth)).toBeVisible();
+  await classCard(page, ninth).getByRole('link', { name: 'Редагувати' }).click();
+  await page.getByRole('link', { name: `До класу ${ninth}` }).click();
+  await expect(nav.getByRole('link', { name: ninth })).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('li[data-class-id]')).toHaveCount(1);
+
+  // Tidy up the shared database.
+  const ids = await page.locator('li[data-class-id]').evaluateAll((items) => items.map((item) => item.getAttribute('data-class-id')));
+  await nav.getByRole('link', { name: tenth }).click();
+  await expect(classCard(page, tenth)).toBeVisible();
+  ids.push(await page.locator('li[data-class-id]').getAttribute('data-class-id'));
+  const statuses = await page.evaluate(
+    async (classIds) => Promise.all(classIds.map(async (id) => (await fetch(`/api/classes/${id}`, { method: 'DELETE' })).status)),
+    ids
+  );
+  expect(statuses.every((status) => status < 300)).toBe(true);
+});
+
 test("the class and session routes refuse what is not the teacher's", async ({ page }) => {
   expect((await page.request.delete('/api/dashboard/sessions/00000000-0000-0000-0000-000000000000')).status()).toBe(401);
   expect((await page.request.delete('/api/classes/00000000-0000-0000-0000-000000000000')).status()).toBe(401);

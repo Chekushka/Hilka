@@ -25,7 +25,10 @@ export interface TeacherClassSummary {
   title: string;
   grade: number | null;
   students: RosterStudent[];
+  /** Newest first. */
   sessions: TeacherSessionSummary[];
+  /** When the newest session was created, ISO; null for a class with none. Orders classes by «recent». */
+  lastActivityAt: string | null;
 }
 
 export interface ClassWithRoster {
@@ -143,7 +146,14 @@ export async function listClassesForTeacher(teacherId: string): Promise<TeacherC
   for (const row of rows) {
     let entry = byClass.get(row.classId);
     if (!entry) {
-      entry = { id: row.classId, title: row.classTitle, grade: row.classGrade, students: row.students, sessions: [] };
+      entry = {
+        id: row.classId,
+        title: row.classTitle,
+        grade: row.classGrade,
+        students: row.students,
+        sessions: [],
+        lastActivityAt: null
+      };
       byClass.set(row.classId, entry);
     }
     if (row.sessionId && row.sessionCode && row.sessionMode) {
@@ -157,7 +167,10 @@ export async function listClassesForTeacher(teacherId: string): Promise<TeacherC
         dueAt: row.sessionDueAt?.toISOString() ?? null,
         createdAt: (row.sessionCreatedAt ?? new Date(0)).toISOString()
       });
+      // Rows come newest session first, so the first one seen is the newest.
+      entry.lastActivityAt ??= row.sessionCreatedAt?.toISOString() ?? null;
     }
   }
+  // Callers order classes themselves (lib/dashboard/class-order.ts).
   return [...byClass.values()];
 }

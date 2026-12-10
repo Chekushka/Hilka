@@ -171,7 +171,12 @@ export function ClassForm({
       return;
     }
 
-    router.push('/dashboard');
+    // Back to this class on the dashboard; a new one's id comes from the answer.
+    const savedId =
+      mode === 'create'
+        ? ((await response.json().catch(() => null)) as { id?: unknown } | null)?.id
+        : classId;
+    router.push(typeof savedId === 'string' ? `/dashboard?class=${savedId}` : '/dashboard');
     router.refresh();
   }
 

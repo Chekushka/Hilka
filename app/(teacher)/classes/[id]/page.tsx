@@ -23,8 +23,8 @@ export default async function EditClassPage({ params }: { params: Promise<{ id: 
 
   return (
     <main className="mx-auto max-w-2xl p-6">
-      <Link href="/dashboard" className="text-sm text-accent">
-        {t('dashboard.backToDashboard')}
+      <Link href={`/dashboard?class=${klass.id}`} className="text-sm text-accent">
+        {t('dashboard.backToClass', { title: klass.title })}
       </Link>
       <h1 className="mt-2 text-xl font-semibold text-ink">{t('classForm.editTitle', { title: klass.title })}</h1>
       <ClassForm
