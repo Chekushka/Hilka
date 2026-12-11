@@ -34,9 +34,19 @@ interface TaskWorkspaceProps {
   chrome?: WorkspaceChrome;
   /** Where the student's unfinished answer is kept while they look at another task (lib/task/draft.ts); absent keeps nothing. */
   draftScope?: string;
+  /** The code editor refuses code from outside (lib/task/paste-guard.ts): a session that does not allow pasting. */
+  blockPaste?: boolean;
 }
 
-export function TaskWorkspace({ task, onSubmitAttempt, hintsEnabled = true, next, chrome, draftScope }: TaskWorkspaceProps) {
+export function TaskWorkspace({
+  task,
+  onSubmitAttempt,
+  hintsEnabled = true,
+  next,
+  chrome,
+  draftScope,
+  blockPaste = false
+}: TaskWorkspaceProps) {
   const shared = { onSubmitAttempt, hintsEnabled, next, chrome, draftScope };
   if (task.type === 'parsons') {
     return <ParsonsTaskView task={task} {...shared} />;
@@ -48,10 +58,10 @@ export function TaskWorkspace({ task, onSubmitAttempt, hintsEnabled = true, next
     return <PredictTaskView task={task} {...shared} />;
   }
   if (task.type === 'fix') {
-    return <FixTaskView task={task} {...shared} />;
+    return <FixTaskView task={task} {...shared} blockPaste={blockPaste} />;
   }
   if (task.type === 'fill') {
     return <FillTaskView task={task} {...shared} />;
   }
-  return <CodeTaskView task={task} {...shared} />;
+  return <CodeTaskView task={task} {...shared} blockPaste={blockPaste} />;
 }

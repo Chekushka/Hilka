@@ -36,6 +36,8 @@ test('partial credit in a graded session becomes a suggested grade', async ({ pa
   await page.getByLabel('Режим').selectOption('graded');
   await page.getByLabel('Тема', { exact: true }).selectOption({ label: 'Розгалуження: умовний оператор if' });
   await page.getByRole('listitem').filter({ hasText: TASK_TITLE }).getByRole('checkbox').check();
+  // Programs go in with insertText, which a session refusing pastes refuses too (AI_CONTEXT.md, Gotchas).
+  await page.getByTestId('builder-allow-paste').check();
   await page.getByRole('button', { name: 'Створити заняття' }).click();
   await expect(page.getByText('Заняття створено. Код для учнів:')).toBeVisible({ timeout: 10_000 });
   const code = ((await page.locator('p.font-mono.text-2xl').textContent()) ?? '').trim();

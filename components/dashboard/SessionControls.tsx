@@ -2,7 +2,8 @@
 
 /**
  * The teacher's actions on a session: move a homework's deadline, switch a
- * lesson's class race on or off (lib/game/race.ts), and close
+ * lesson's class race on or off (lib/game/race.ts), allow or refuse pasting
+ * code (lib/task/paste-guard.ts), and close
  * the session — its code stops working and returns to the pool. Before
  * homework, nothing closed a session at all. Each action re-reads the page.
  */
@@ -21,12 +22,15 @@ function toLocalInput(iso: string): string {
 export function SessionControls({
   sessionId,
   dueAt,
-  game = null
+  game = null,
+  allowPaste
 }: {
   sessionId: string;
   dueAt: string | null;
   /** The class race (lib/game/race.ts): on or off for a lesson; null where there is none. */
   game?: boolean | null;
+  /** Pasting code into the editor is allowed. */
+  allowPaste: boolean;
 }) {
   const router = useRouter();
   const [due, setDue] = useState(dueAt ? toLocalInput(dueAt) : '');
@@ -34,6 +38,7 @@ export function SessionControls({
   const [error, setError] = useState(false);
   // Shown switched at once; set back if the server refuses.
   const [gameOn, setGameOn] = useState(game);
+  const [pasteAllowed, setPasteAllowed] = useState(allowPaste);
 
   async function send(body: object): Promise<boolean> {
     setBusy(true);
@@ -98,6 +103,25 @@ export function SessionControls({
           {t('dashboard.gameToggle')}
         </label>
       )}
+      <label
+        className="inline-flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-sm text-ink"
+        title={t('dashboard.pasteToggleHint')}
+      >
+        <input
+          type="checkbox"
+          checked={pasteAllowed}
+          disabled={busy}
+          onChange={(event) => {
+            const allowed = event.target.checked;
+            setPasteAllowed(allowed);
+            void send({ action: 'paste', allowed }).then((ok) => {
+              if (!ok) setPasteAllowed(!allowed);
+            });
+          }}
+          data-testid="paste-toggle"
+        />
+        {t('dashboard.pasteToggle')}
+      </label>
       <button
         type="button"
         disabled={busy}

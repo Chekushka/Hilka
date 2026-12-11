@@ -2,19 +2,27 @@
  * A teacher's actions on their own session: close it (its code stops working),
  * move a homework's deadline (docs/HOMEWORK.md, section 1), change its routes
  * after it was created (lib/session/routes.ts), switch the class race on or off
- * (lib/game/race.ts), or delete it with everything
+ * (lib/game/race.ts), allow or refuse pasting code (lib/task/paste-guard.ts), or delete it with everything
  * recorded in it. Owner-scoped like every dashboard route — another
  * teacher's session reads as not found.
  */
 import { NextResponse } from 'next/server';
 import { getCurrentTeacher } from '@/lib/auth/current-teacher';
-import { closeSession, deleteSession, saveSessionRoutes, setSessionDueAt, setSessionGame } from '@/lib/db/sessions';
+import {
+  closeSession,
+  deleteSession,
+  saveSessionRoutes,
+  setSessionAllowPaste,
+  setSessionDueAt,
+  setSessionGame
+} from '@/lib/db/sessions';
 import { isUuid } from '@/lib/lessons/authoring';
 
 type Body =
   | { action: 'close' }
   | { action: 'due'; dueAt: string }
   | { action: 'game'; on: boolean }
+  | { action: 'paste'; allowed: boolean }
   | { action: 'routes'; supportTaskIds: string[]; extensionTaskIds: string[]; studentRoutes: unknown };
 
 const isIdList = (value: unknown): value is string[] =>
@@ -25,6 +33,7 @@ function parse(body: unknown): Body | null {
   const b = body as Record<string, unknown>;
   if (b.action === 'close') return { action: 'close' };
   if (b.action === 'game' && typeof b.on === 'boolean') return { action: 'game', on: b.on };
+  if (b.action === 'paste' && typeof b.allowed === 'boolean') return { action: 'paste', allowed: b.allowed };
   if (b.action === 'due' && typeof b.dueAt === 'string' && !Number.isNaN(Date.parse(b.dueAt))) {
     return { action: 'due', dueAt: b.dueAt };
   }
@@ -49,7 +58,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         ? await setSessionDueAt(id, teacher.id, new Date(body.dueAt))
         : body.action === 'game'
           ? await setSessionGame(id, teacher.id, body.on)
-          : await saveSessionRoutes(id, teacher.id, body);
+          : body.action === 'paste'
+            ? await setSessionAllowPaste(id, teacher.id, body.allowed)
+            : await saveSessionRoutes(id, teacher.id, body);
   return done ? NextResponse.json({ ok: true }) : NextResponse.json({ error: 'not_found' }, { status: 404 });
 }
 

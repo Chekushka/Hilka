@@ -225,6 +225,10 @@ export const sessions = pgTable(
     // The class race (lib/game/race.ts): points for solved tasks, a leaderboard on the
     // projector and in the room. Lessons only; never part of a grade.
     game: boolean('game').notNull().default(false),
+    // Off: the code editor refuses text pasted or dropped from outside it
+    // (lib/task/paste-guard.ts), so code has to be typed. Off by default —
+    // sessions made before the column too — and the teacher can allow it.
+    allowPaste: boolean('allow_paste').notNull().default(false),
     opensAt: timestamp('opens_at', { withTimezone: true }),
     closesAt: timestamp('closes_at', { withTimezone: true }),
     // Homework only. Work after it is still accepted, for less credit.

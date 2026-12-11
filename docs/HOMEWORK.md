@@ -247,7 +247,9 @@ Each is an observation for the teacher; none changes a grade, none is shown to a
   edits, largest paste in characters and in lines — never text, never keystrokes or timing. `code`
   and `fix` tasks send them with each attempt; `POST /api/attempts` keeps them in
   `attempts.flags.activity` only when the session is homework. A paste of 5+ lines with at most 3
-  edits is a fact (`PASTE_RULE`). Fill gaps are not counted.
+  edits is a fact (`PASTE_RULE`). Fill gaps are not counted. Since `sessions.allow_paste`, a
+  session refuses pasted code unless the teacher allows it (`lib/task/paste-guard.ts`), so this
+  fact mostly appears in homework where pasting was allowed.
 - **Similar code** (`lib/homework/similar.ts`). Each student's latest passing program per task,
   with comments, spacing and variable names normalized away; keywords, built-ins, modules,
   attribute names, numbers and strings kept, and indentation kept. Programs under 25 tokens are

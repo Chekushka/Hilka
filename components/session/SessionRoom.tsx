@@ -297,6 +297,9 @@ export function SessionRoom({ code, session, initialTaskId = null }: SessionRoom
   const [taskLoadFailed, setTaskLoadFailed] = useState<string | null>(null);
   const fetchedRef = useRef<Set<string>>(new Set());
   const [own, setOwn] = useState<OwnSessionState | null>(null);
+  // Attempts the server has answered for: the race card re-reads its board on
+  // these, not on the room's own list, which moves before the attempt is stored.
+  const [storedAttempts, setStoredAttempts] = useState(0);
   // The Check waiting on the student's yes in the confirm question (components/task/CheckGate.tsx).
   const [pendingCheck, setPendingCheck] = useState<(() => void) | null>(null);
   const graded = session.mode === 'graded';
@@ -468,6 +471,7 @@ export function SessionRoom({ code, session, initialTaskId = null }: SessionRoom
     })
       .then((response) => {
         if (response.status === 409) loadOwnState(studentId);
+        setStoredAttempts((n) => n + 1);
       })
       .catch(() => undefined);
   }
@@ -701,6 +705,7 @@ export function SessionRoom({ code, session, initialTaskId = null }: SessionRoom
           key={selectedTask.id}
           task={selectedTask}
           hintsEnabled={session.hintsEnabled}
+          blockPaste={!session.allowPaste}
           draftScope={sessionDraftScope(code, student.id)}
           next={next}
           onSubmitAttempt={(outcome) => submitAttempt(selectedTask.id, selectedTask.version, outcome)}
@@ -853,7 +858,7 @@ export function SessionRoom({ code, session, initialTaskId = null }: SessionRoom
         }}
       />
       {myTasks.length > 0 && <SessionProgressBar progress={progress} />}
-      {session.game && <RaceCard code={code} studentId={student.id} refreshKey={attempts.length} />}
+      {session.game && <RaceCard code={code} studentId={student.id} refreshKey={storedAttempts} />}
       {own.routeTasksFirst && routeSection}
       <ul className="space-y-2">{myTasks.map(taskButton)}</ul>
       {improvementVisible && (

@@ -4,7 +4,7 @@ import { MAX_CLASSES_PER_REQUEST, parseCreateSessionRequest } from './create-req
 const minimal = { classIds: ['c1'], mode: 'graded', taskIds: ['t1'], timeLimitS: null, hintsEnabled: true, shuffle: false };
 
 describe('parseCreateSessionRequest', () => {
-  it('fills the optional fields with their defaults: a lesson, no pool, no routes, no race', () => {
+  it('fills the optional fields with their defaults: a lesson, no pool, no routes, no race, no pasting', () => {
     expect(parseCreateSessionRequest(minimal)).toEqual({
       classIds: ['c1'],
       mode: 'graded',
@@ -19,7 +19,8 @@ describe('parseCreateSessionRequest', () => {
       supportTaskIds: [],
       extensionTaskIds: [],
       studentRoutes: {},
-      game: false
+      game: false,
+      allowPaste: false
     });
   });
 
@@ -38,7 +39,8 @@ describe('parseCreateSessionRequest', () => {
       supportTaskIds: ['t3'],
       extensionTaskIds: ['t4'],
       studentRoutes: { s1: 'support' },
-      game: true
+      game: true,
+      allowPaste: true
     });
     expect(parsed).toMatchObject({
       kind: 'homework',
@@ -48,7 +50,8 @@ describe('parseCreateSessionRequest', () => {
       supportTaskIds: ['t3'],
       extensionTaskIds: ['t4'],
       studentRoutes: { s1: 'support' },
-      game: true
+      game: true,
+      allowPaste: true
     });
   });
 
@@ -66,6 +69,7 @@ describe('parseCreateSessionRequest', () => {
     ['route tasks not a list', { ...minimal, supportTaskIds: 'x' }],
     ['routes not an object', { ...minimal, studentRoutes: 'support' }],
     ['a race that is not a boolean', { ...minimal, game: 1 }],
+    ['pasting that is not a boolean', { ...minimal, allowPaste: 'yes' }],
     ['not an object', null]
   ])('refuses %s', (_label, body) => {
     expect(parseCreateSessionRequest(body)).toBeNull();

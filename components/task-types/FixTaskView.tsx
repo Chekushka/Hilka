@@ -36,9 +36,19 @@ interface FixTaskViewProps {
   chrome?: WorkspaceChrome;
   /** lib/task/draft.ts: keeps the unfinished answer while another task is open. */
   draftScope?: string;
+  /** Refuse code pasted from outside the editor (lib/task/paste-guard.ts). */
+  blockPaste?: boolean;
 }
 
-export function FixTaskView({ task, onSubmitAttempt, hintsEnabled = true, next, chrome, draftScope }: FixTaskViewProps) {
+export function FixTaskView({
+  task,
+  onSubmitAttempt,
+  hintsEnabled = true,
+  next,
+  chrome,
+  draftScope,
+  blockPaste = false
+}: FixTaskViewProps) {
   // File delivery: the code arrives by upload, not typing — nothing to run until it does.
   const fileSpec = task.payload.delivery === 'file' ? task.payload.file : undefined;
   // A file task's code is the uploaded file, never a draft.
@@ -156,6 +166,7 @@ export function FixTaskView({ task, onSubmitAttempt, hintsEnabled = true, next, 
             value={code}
             onChange={setCode}
             onActivity={(change) => (activityRef.current = recordChange(activityRef.current, change))}
+            blockPaste={blockPaste}
             errorLine={result?.error?.line ?? null}
             inputLine={pendingInput?.line ?? null}
             readOnly={fileSpec !== undefined}

@@ -299,6 +299,7 @@ export default async function SessionDetailPage({
             sessionId={session.id}
             dueAt={homework ? session.dueAt : null}
             game={session.kind === 'lesson' ? session.game : null}
+            allowPaste={session.allowPaste}
           />
         )}
         <span className="flex-1" />
