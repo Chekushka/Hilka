@@ -1,0 +1,66 @@
+name: neon-preview-cleanup
+
+# Neon's Free plan allows 10 branches per project, and the Vercel integration
+# makes one per preview (preview/<git-branch>) that outlives the PR. This
+# deletes a PR's preview branch when the PR closes, and every hour deletes any
+# preview branch older than a day. Only preview/* branches are touched — never
+# production, protected branches or the agents' dev branch
+# (lib/db/preview-branch-cleanup.ts). docs/CI_CD.md, step 6.
+#
+# Needs the repo secret NEON_API_KEY and the repo variable NEON_PROJECT_ID.
+# Until both exist every run skips with a warning instead of failing.
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      max_age_hours:
+        description: Delete preview branches older than this many hours
+        default: '24'
+      dry_run:
+        description: Only list what would be deleted
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: neon-preview-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    # A fork's PR gets no secrets, and its branch has no Neon preview anyway.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    env:
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+      GIT_BRANCH: ${{ github.event_name == 'pull_request' && github.head_ref || '' }}
+      MAX_AGE_HOURS: ${{ inputs.max_age_hours || '24' }}
+      DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+    steps:
+      - name: Check configuration
+        id: config
+        run: |
+          if [ -z "$NEON_API_KEY" ] || [ -z "$NEON_PROJECT_ID" ]; then
+            echo "::warning::NEON_API_KEY secret or NEON_PROJECT_ID variable is not set; nothing cleaned (docs/CI_CD.md, step 6)"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.config.outputs.ready == 'true'
+        uses: actions/checkout@v4
+      - if: steps.config.outputs.ready == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - if: steps.config.outputs.ready == 'true'
+        run: npm ci
+      - if: steps.config.outputs.ready == 'true'
+        run: npm run db:cleanup-previews

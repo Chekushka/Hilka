@@ -14,6 +14,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:migrate:preview": "tsx scripts/db/migrate-preview.ts",
+    "db:cleanup-previews": "tsx scripts/db/cleanup-preview-branches.ts",
     "db:seed": "tsx scripts/db/seed-content.ts",
     "db:seed:demo": "tsx scripts/db/seed-demo-session.ts",
     "db:check-migration": "tsx scripts/db/check-student-ids-migration.ts",

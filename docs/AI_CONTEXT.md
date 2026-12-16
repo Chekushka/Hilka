@@ -870,6 +870,11 @@ connection that `pg` v9 will switch them to libpq semantics, which verify no cer
 all. Nothing is wrong today, but the upgrade that changes it will silently stop verifying
 Neon's certificate unless the connection strings say `verify-full` by then.
 
+**Neon's Vercel integration does not delete a preview branch when the PR closes.** Only once
+the git branch is deleted and another preview is deployed. With the Free plan's 10-branch limit
+the previews quietly stop getting databases; `.github/workflows/neon-preview-cleanup.yml` deletes
+them instead (docs/CI_CD.md, step 6).
+
 **Skulpt does not echo an `input()` prompt.** With `inputfunTakesPrompt = true` the text arrives
 at `inputfun`, but nothing writes it to output. The output panel must print the prompt itself,
 or the student sees a bare cursor where the question should be.

@@ -22,6 +22,7 @@ merge, gated by the `production` GitHub environment. Phase C is content-era.
 | `spike/index.html` | A | Placeholder harness — replace with the real one |
 | `.github/workflows/ci.yml` | B | typecheck, lint, unit tests, safe-subset confirmation (Skulpt vs the runner image's `python3`), migration drift, runner tests |
 | `.github/workflows/migrate.yml` | B | `npm run db:migrate` against production on merge to `main`, when `drizzle/` or the schema changed; also runnable by hand (`workflow_dispatch`) |
+| `.github/workflows/neon-preview-cleanup.yml` | B | Deletes Neon `preview/*` branches older than a day, hourly, and a PR's own when it closes — the Free plan's 10-branch limit (step 6) |
 | `.github/workflows/reference-check.yml` | C | Re-runs every reference solution against its own checks |
 
 
@@ -222,7 +223,8 @@ Project in **AWS eu-central-1 (Frankfurt)**, matching the Vercel function region
 Marketplace. Use the **Neon-managed** integration, not the Marketplace-billed
 one: the database then stays on Neon's own plan and branching stays in Neon's
 console. Enable *"Create a branch for each preview deployment"* — each PR gets
-its own database branch, removed when the PR closes. The integration writes
+its own database branch, `preview/<git-branch>`. The integration does **not**
+remove it when the PR closes (see *Preview branch cleanup* below). The integration writes
 `DATABASE_URL` and `DATABASE_URL_UNPOOLED` (plus legacy `PG*`) into Production
 and Development, and injects a per-deployment pair for previews. Delete any
 hand-made `DATABASE_URL`/`PGHOST`/`PGUSER`/`PGDATABASE`/`PGPASSWORD` first, or
@@ -276,6 +278,39 @@ build with no database URL fails, with the reason, rather than deploying a site
 that cannot work. A preview whose branch was created before this existed gets
 migrated by its next build: push to the PR or redeploy it.
 
+**Preview branch cleanup.** The Free plan allows **10 branches per project**,
+production and the agents' dev branch included. The integration deletes a
+preview branch only once its git branch is deleted *and* another preview is
+deployed — even with *"Automatically delete obsolete Neon branches"* enabled —
+and `claude/*` branches usually outlive their PRs, so the limit fills up and the
+next preview gets no database: its build fails in `db:migrate:preview` with "no
+DATABASE_URL". `.github/workflows/neon-preview-cleanup.yml` fixes that: when a
+PR closes it deletes `preview/<head branch>` at once, and every hour it deletes
+every `preview/*` branch created more than 24 hours ago
+(`npm run db:cleanup-previews`; which branches in
+`lib/db/preview-branch-cleanup.ts`, unit-tested). It never touches a branch
+outside `preview/`, the default branch, a protected one or a branch with
+children. One-time setup:
+
+1. Neon Console → Organization (or Account) settings → API keys → create a
+   key, **project-scoped** to this project if the console offers it, so the
+   key cannot reach anything else. Add it to GitHub
+   as the repository **secret** `NEON_API_KEY` (Settings → Secrets and
+   variables → Actions → Secrets).
+2. Neon Console → the project → Settings → General → *Project ID* (e.g.
+   `wispy-sun-12345678`). Add it as the repository **variable**
+   `NEON_PROJECT_ID` (same page, Variables tab) — it is not a secret.
+3. Actions → neon-preview-cleanup → Run workflow, with *dry run* ticked: the
+   log lists what would be deleted. Run it again unticked to free the slots
+   now instead of within the hour.
+
+Until both are set, every run passes with a warning and deletes nothing. A PR
+still open after a day loses its preview database too: its preview deployment
+fails its queries until the next push or a redeploy, which makes a fresh branch
+from production and migrates it. The key is a repo secret rather than on the
+`production` environment
+because the job runs unattended every hour.
+
 **`pg` and `sslmode=require`.** Connecting prints a warning: `pg` currently
 treats `sslmode=require` as `verify-full`, and in `pg` v9 it will fall back to
 libpq semantics, which verify nothing. Harmless today; when that upgrade lands,
@@ -288,7 +323,8 @@ verifying Neon's certificate.
 |---|---|---|
 | GitHub environment `production` | `DATABASE_URL` — Neon's **unpooled** string (no `-pooler` in the host) | `migrate.yml` |
 | Cloud environment for agents | `DATABASE_URL` (Neon **dev** branch) | remote sessions |
-| Repo secrets | *(none needed)* | Vercel and Neon are wired through their apps |
+| Repo secrets | `NEON_API_KEY` | `neon-preview-cleanup.yml` — deletes preview branches through the Neon API (step 6). Vercel and Neon themselves are wired through their apps |
+| Repo variables | `NEON_PROJECT_ID` | `neon-preview-cleanup.yml` — which Neon project; not a secret |
 | Vercel project settings | `AUTH_SECRET` | teacher login (`lib/auth/session-cookie.ts`) — no integration sets this one, see step 5 |
 | Vercel project settings | `SUPERUSER_LOGIN`, `SUPERUSER_PASSWORD_HASH` | the superuser at `/admin`, who approves teacher sign-ups (`lib/auth/superuser.ts`). The hash comes from `npm run superuser:hash` (reads the password without echoing it; 12 characters at least) and has no `$` in it, so it pastes as is. Changing it logs the superuser out everywhere. Without both — or without `AUTH_SECRET`, which signs the superuser's cookie — `/admin/login` shows a notice naming the missing variable instead of the form, and the login API answers 503 with the reason in the log; nobody can approve new teachers, but existing ones keep working. Remember a redeploy after adding a variable (step 5) |
 | Vercel project settings | `SUPERUSER_EMAIL` (optional) | where a new teacher's access request is announced (`lib/auth/access-email.ts`), through the same `RESEND_API_KEY`/`EMAIL_FROM`. Unset, requests still arrive at `/admin`, just without an email. Teachers are emailed when they gain access regardless of this one |
