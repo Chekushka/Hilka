@@ -9,7 +9,9 @@ import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { DEFAULT_CLASS_SORT, sortClasses } from '@/lib/dashboard/class-order';
 import { SESSION_CODE_ALPHABET, SESSION_CODE_LENGTH } from '@/lib/session/code';
 import type { CreateSessionRequest } from '@/lib/session/create-request';
+import type { TaskPool } from '@/lib/seed';
 import { cleanStudentRoutes, type StudentRoutes } from '@/lib/session/routes';
+import { poolsByTaskType } from '@/lib/session/type-pools';
 import type { SessionKind, SessionMode } from '@/lib/session/types';
 import { isFileDelivery } from '@/lib/task/prerequisite';
 import { normalizeTags, type TaskTag } from '@/lib/task/tags';
@@ -157,6 +159,13 @@ export async function filterToPublishedTaskIds(candidateIds: string[]): Promise<
   return candidateIds.filter((id) => published.has(id));
 }
 
+/** Each task's type, for pools by type (lib/session/type-pools.ts). */
+async function taskTypesOf(ids: string[]): Promise<Map<string, TaskType>> {
+  if (ids.length === 0) return new Map();
+  const rows = await getDb().select({ id: tasks.id, type: tasks.type }).from(tasks).where(inArray(tasks.id, ids));
+  return new Map(rows.map((row) => [row.id, row.type]));
+}
+
 export interface CreateSessionInput {
   classId: string;
   mode: SessionMode;
@@ -168,6 +177,8 @@ export interface CreateSessionInput {
   shuffle: boolean;
   /** Each student gets this many of `taskIds`; null for all. */
   poolSize?: number | null;
+  /** Separate pools (lib/seed/assignment.ts), each drawn on its own; replace `poolSize`. */
+  pools?: TaskPool[];
   dueAt: Date | null;
   /** A class check only: the homework it checks. */
   checksSessionId?: string | null;
@@ -208,6 +219,7 @@ export async function createSession(
         hintsEnabled: input.hintsEnabled,
         shuffle: input.shuffle,
         poolSize: input.poolSize ?? null,
+        pools: input.pools ?? [],
         dueAt: input.dueAt,
         checksSessionId: input.checksSessionId ?? null,
         supportTaskIds: input.supportTaskIds ?? [],
@@ -283,6 +295,7 @@ export async function createSessionsForTeacher(
       })
     : {};
 
+  const byType = Object.keys(request.poolsByType).length > 0;
   const settings: Omit<CreateSessionInput, 'classId'> = {
     mode: homework ? 'graded' : request.mode,
     kind: homework ? 'homework' : 'lesson',
@@ -291,8 +304,9 @@ export async function createSessionsForTeacher(
     timeLimitS: homework ? null : request.timeLimitS,
     hintsEnabled: request.hintsEnabled,
     shuffle: request.shuffle,
-    // A pool as large as the list is no pool at all.
-    poolSize: request.poolSize && request.poolSize < taskIds.length ? request.poolSize : null,
+    // A pool as large as the list is no pool at all; pools by type replace the common one.
+    poolSize: byType ? null : request.poolSize && request.poolSize < taskIds.length ? request.poolSize : null,
+    pools: byType ? poolsByTaskType(taskIds, await taskTypesOf(taskIds), request.poolsByType) : [],
     dueAt: homework && request.dueAt ? new Date(request.dueAt) : null,
     supportTaskIds,
     extensionTaskIds,

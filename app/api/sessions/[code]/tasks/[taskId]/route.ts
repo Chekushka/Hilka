@@ -17,7 +17,7 @@ import { findStudent, seedKeyOf } from '@/lib/classes/roster';
 import { getOpenSessionByCode, getStudentRouteTasks } from '@/lib/db/sessions';
 import { getPublishedTaskById } from '@/lib/db/tasks';
 import { isParameterized, resolveTaskParams } from '@/lib/task/params';
-import { assignTasks, deriveSeed } from '@/lib/seed';
+import { assignTasks, deriveSeed, hasPool } from '@/lib/seed';
 
 export async function GET(
   request: Request,
@@ -40,7 +40,7 @@ export async function GET(
     return NextResponse.json({ error: 'not_found' }, { status: 404 });
   }
   // With a pool, a main task is only for the students it was drawn for (lib/seed/assignment.ts).
-  if (session.assignment.poolSize !== null && session.tasks.some((task) => task.id === taskId)) {
+  if (hasPool(session.assignment, session.tasks.map((task) => task.id)) && session.tasks.some((task) => task.id === taskId)) {
     const own = student
       ? assignTasks(
           session.tasks.map((task) => task.id),

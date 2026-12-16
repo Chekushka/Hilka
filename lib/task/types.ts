@@ -10,6 +10,7 @@ import type { GridWorldSpec, ParamSpec } from '@/lib/seed';
 import type { TaskTag } from './tags';
 
 export type TaskType = 'quiz' | 'predict' | 'parsons' | 'fill' | 'code' | 'fix';
+export const TASK_TYPES: readonly TaskType[] = ['quiz', 'predict', 'parsons', 'fill', 'code', 'fix'];
 export type TaskStatus = 'draft' | 'published' | 'archived';
 export type Surface = 'console' | 'turtle' | 'grid';
 

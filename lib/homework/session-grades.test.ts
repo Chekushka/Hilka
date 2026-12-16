@@ -13,7 +13,7 @@ const session = {
   tasks,
   improvementTasks: [],
   dueAt: null,
-  assignment: { poolSize: 2, shuffle: false }
+  assignment: { poolSize: 2, pools: [], shuffle: false }
 };
 
 describe('suggestSessionGrades with a pool', () => {

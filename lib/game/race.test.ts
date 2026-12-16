@@ -26,11 +26,17 @@ describe('taskPoints', () => {
 
 describe('possiblePoints', () => {
   it('sums every task at its best', () => {
-    expect(possiblePoints(tasks, null)).toBe(15 + 35);
+    expect(possiblePoints(tasks, { poolSize: null, pools: [] })).toBe(15 + 35);
   });
 
   it('counts only the best pool-size tasks with a pool', () => {
-    expect(possiblePoints(tasks, 1)).toBe(35);
+    expect(possiblePoints(tasks, { poolSize: 1, pools: [] })).toBe(35);
+  });
+
+  it('counts the best of each separate pool, and every task in no pool', () => {
+    const more = [...tasks, { id: 'q1', difficulty: 2 }, { id: 'q2', difficulty: 5 }, { id: 'q3', difficulty: 1 }];
+    const pools = [{ key: 'quiz', size: 2, taskIds: ['q1', 'q2', 'q3'] }];
+    expect(possiblePoints(more, { poolSize: null, pools })).toBe(15 + 35 + 55 + 25);
   });
 });
 

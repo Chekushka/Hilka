@@ -21,7 +21,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ code
   const student = findStudent(session.roster, new URL(request.url).searchParams.get('student'));
   const standings = raceStandings(session.roster, session.tasks, await listAttemptsForSession(session.id));
   const board: RaceBoard = {
-    possible: possiblePoints(session.tasks, session.assignment.poolSize),
+    possible: possiblePoints(session.tasks, session.assignment),
     top: boardOf(standings, ROOM_TOP).map(({ studentId, name, points, place }) => ({
       name,
       points,

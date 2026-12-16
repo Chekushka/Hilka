@@ -11,7 +11,7 @@
  * filter across opening a task and coming back. Pure.
  */
 import { isTaskTag, type TaskTag } from './tags';
-import type { TaskStatus, TaskType } from './types';
+import { TASK_TYPES, type TaskStatus, type TaskType } from './types';
 
 export interface CatalogTask {
   id: string;
@@ -48,7 +48,6 @@ export const EMPTY_FILTER: CatalogFilter = {
   status: null
 };
 
-const TASK_TYPES: readonly TaskType[] = ['quiz', 'predict', 'parsons', 'fill', 'code', 'fix'];
 const STATUSES: readonly TaskStatus[] = ['draft', 'published', 'archived'];
 
 /** Lower case, one apostrophe, Latin `i` read as Cyrillic `і` — a keyboard left on the wrong layout. */

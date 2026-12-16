@@ -36,7 +36,7 @@ import type { RosterStudent } from '@/lib/classes/roster';
 import type { PracticeProgress } from '@/lib/practice/progress';
 import type { StudentRoutes } from '@/lib/session/routes';
 import type { SessionKind } from '@/lib/session/types';
-import type { ParamSpec } from '@/lib/seed';
+import type { ParamSpec, TaskPool } from '@/lib/seed';
 import type { TaskTag } from '@/lib/task/tags';
 import type { Reference, RunCase, TaskPayload, TaskRevision, TaskStatus, TaskType } from '@/lib/task/types';
 
@@ -222,6 +222,9 @@ export const sessions = pgTable(
     shuffle: boolean('shuffle').notNull().default(false),
     // Each student gets this many of `task_ids`, chosen per student (lib/seed/assignment.ts); null for all.
     poolSize: integer('pool_size'),
+    // Separate pools, each drawn on its own (lib/seed/assignment.ts): the builder makes one per
+    // task type — "15 of the quiz tasks, 3 of the code tasks". When any is set, `pool_size` is null.
+    pools: jsonb('task_pools').$type<TaskPool[]>().notNull().default([]),
     // The class race (lib/game/race.ts): points for solved tasks, a leaderboard on the
     // projector and in the room. Lessons only; never part of a grade.
     game: boolean('game').notNull().default(false),

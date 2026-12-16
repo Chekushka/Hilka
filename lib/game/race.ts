@@ -14,6 +14,8 @@
  * Never part of a grade (lib/grading/ does not read it).
  */
 
+import type { AssignmentRule } from '@/lib/seed';
+
 export const POINTS_PER_DIFFICULTY = 10;
 export const FIRST_TRY_BONUS = 5;
 /** How many names a student sees; the projector shows `PROJECTOR_TOP`. */
@@ -56,11 +58,25 @@ export function taskPoints(difficulty: number, firstTry: boolean): number {
   return level * POINTS_PER_DIFFICULTY + (firstTry ? FIRST_TRY_BONUS : 0);
 }
 
-/** The most points the session's tasks can give one student — the finish line. */
-export function possiblePoints(tasks: readonly RaceTask[], poolSize: number | null): number {
+/** The most `tasks` can give, at most `count` of them (null for all): the most valuable first. */
+function bestOf(tasks: readonly RaceTask[], count: number | null): number {
   const worth = tasks.map((task) => taskPoints(task.difficulty, true)).sort((a, b) => b - a);
-  const counted = poolSize !== null && poolSize > 0 ? worth.slice(0, poolSize) : worth;
+  const counted = count !== null && count > 0 ? worth.slice(0, count) : worth;
   return counted.reduce((sum, value) => sum + value, 0);
+}
+
+/**
+ * The most points the session's tasks can give one student — the finish line.
+ * With pools (lib/seed/assignment.ts), the luckiest draw: the most valuable
+ * tasks of each pool, and every task in no pool.
+ */
+export function possiblePoints(tasks: readonly RaceTask[], rule: Pick<AssignmentRule, 'poolSize' | 'pools'>): number {
+  if (rule.pools.length === 0) return bestOf(tasks, rule.poolSize);
+  const pooled = new Set(rule.pools.flatMap((pool) => pool.taskIds));
+  return (
+    bestOf(tasks.filter((task) => !pooled.has(task.id)), null) +
+    rule.pools.reduce((sum, pool) => sum + bestOf(tasks.filter((task) => pool.taskIds.includes(task.id)), pool.size), 0)
+  );
 }
 
 /** Everyone on the roster, best first. A student with no attempt is there with 0 points. */

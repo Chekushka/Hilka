@@ -1,4 +1,4 @@
-export { assignTasks, type AssignmentRule } from './assignment';
+export { assignTasks, hasPool, type AssignmentRule, type TaskPool } from './assignment';
 export { createRng, deriveSeed, randomChoice, randomInt, type Rng } from './prng';
 export {
   enumerateParamCombinations,

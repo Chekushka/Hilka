@@ -14,6 +14,7 @@ describe('parseCreateSessionRequest', () => {
       hintsEnabled: true,
       shuffle: false,
       poolSize: null,
+      poolsByType: {},
       dueAt: null,
       improvementTaskIds: [],
       supportTaskIds: [],
@@ -55,6 +56,12 @@ describe('parseCreateSessionRequest', () => {
     });
   });
 
+  it('keeps pools by task type, which replace a common pool', () => {
+    const parsed = parseCreateSessionRequest({ ...minimal, poolSize: 4, poolsByType: { quiz: 15, code: 3 } });
+    expect(parsed).toMatchObject({ poolSize: null, poolsByType: { quiz: 15, code: 3 } });
+    expect(parseCreateSessionRequest({ ...minimal, poolSize: 4, poolsByType: {} })).toMatchObject({ poolSize: 4, poolsByType: {} });
+  });
+
   it.each([
     ['no class', { ...minimal, classIds: [] }],
     ['too many classes', { ...minimal, classIds: Array.from({ length: MAX_CLASSES_PER_REQUEST + 1 }, (_, i) => `c${i}`) }],
@@ -65,6 +72,9 @@ describe('parseCreateSessionRequest', () => {
     ['a zero time limit', { ...minimal, timeLimitS: 0 }],
     ['hints not a boolean', { ...minimal, hintsEnabled: 'yes' }],
     ['a fractional pool', { ...minimal, poolSize: 1.5 }],
+    ['a pool for an unknown task type', { ...minimal, poolsByType: { essay: 2 } }],
+    ['a type pool of zero', { ...minimal, poolsByType: { quiz: 0 } }],
+    ['type pools as a list', { ...minimal, poolsByType: [15] }],
     ['a date that is not one', { ...minimal, dueAt: 'tomorrow' }],
     ['route tasks not a list', { ...minimal, supportTaskIds: 'x' }],
     ['routes not an object', { ...minimal, studentRoutes: 'support' }],

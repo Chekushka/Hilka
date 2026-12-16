@@ -168,6 +168,9 @@ sessions
   task_ids uuid[], improvement_task_ids uuid[],
   time_limit_s int | null, hints_enabled bool,
   shuffle bool, pool_size int | null,      -- each student gets pool_size of task_ids
+  task_pools jsonb,                        -- [{ key: task type, size, taskIds }]: separate pools, each drawn
+                                           --   on its own ("15 of the quiz tasks, 3 of the code tasks");
+                                           --   when any is set, pool_size is null
   support_task_ids uuid[], extension_task_ids uuid[],
   student_routes jsonb,                    -- { [roster id]: 'support' | 'extension' } — see "Routes"
   game bool,                               -- lessons only: the class race (lib/game/race.ts) — points
@@ -656,8 +659,9 @@ v1, mitigated rather than solved:
    `matches_reference`, whose expected output is the reference's own on the same input (still
    not built: an authoring UI, `predict` variants — docs/HOMEWORK.md, section 5b).
 2. **Task shuffling and per-student pools** in any session (`lib/seed/assignment.ts`, seeded like
-   variants): each student may get K of the N tasks, in their own order. The server holds a
-   student to their own tasks.
+   variants): each student may get K of the N tasks, in their own order — or K of each task
+   type's tasks, a separate pool per type (`sessions.task_pools`, `lib/session/type-pools.ts`).
+   The server holds a student to their own tasks.
 3. **Pasting refused** in every session unless the teacher allows it (`sessions.allow_paste`,
    decided with the project owner after grade 9 pasted whole programs). The code editor refuses
    text pasted, dropped or inserted at once from outside it; the student's own code still moves
