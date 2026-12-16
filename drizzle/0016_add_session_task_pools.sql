@@ -1,0 +1,1 @@
+ALTER TABLE "sessions" ADD COLUMN "task_pools" jsonb DEFAULT '[]'::jsonb NOT NULL;

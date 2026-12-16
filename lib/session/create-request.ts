@@ -5,6 +5,7 @@
  * are the caller's, the tasks are published, the students are on the roster)
  * is lib/db/session-authoring.ts's `createSessionsForTeacher`.
  */
+import { TASK_TYPES, type TaskType } from '@/lib/task/types';
 import type { SessionMode } from './types';
 
 /** More classes than any teacher has; a bound on the work one request can ask for. */
@@ -21,6 +22,11 @@ export interface CreateSessionRequest {
   shuffle: boolean;
   /** Each student gets this many of the tasks (lib/seed/assignment.ts); null for all. */
   poolSize: number | null;
+  /**
+   * Separate pools by task type: each student gets this many of the tasks of
+   * that type, and every task of a type not named. Any entry replaces `poolSize`.
+   */
+  poolsByType: Partial<Record<TaskType, number>>;
   /** Homework: ISO deadline, required. */
   dueAt: string | null;
   /** Homework: tasks offered once a point is lost. */
@@ -37,6 +43,21 @@ export interface CreateSessionRequest {
 
 const isIdList = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((id) => typeof id === 'string');
+
+const isPoolSize = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value > 0;
+
+/** `{ quiz: 15, code: 3 }`: known task types only, each a positive whole number. */
+function parsePoolsByType(value: unknown): Partial<Record<TaskType, number>> | null {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== 'object' || Array.isArray(value)) return null;
+  const pools: Partial<Record<TaskType, number>> = {};
+  for (const [type, size] of Object.entries(value)) {
+    if (!(TASK_TYPES as readonly string[]).includes(type) || !isPoolSize(size)) return null;
+    pools[type as TaskType] = size;
+  }
+  return pools;
+}
 
 const optionalIdList = (value: unknown): string[] | null => (value === undefined ? [] : isIdList(value) ? value : null);
 
@@ -61,15 +82,9 @@ export function parseCreateSessionRequest(body: unknown): CreateSessionRequest |
   if (!isIdList(b.taskIds)) return null;
   if (!(b.timeLimitS === null || (typeof b.timeLimitS === 'number' && b.timeLimitS > 0))) return null;
   if (typeof b.hintsEnabled !== 'boolean' || typeof b.shuffle !== 'boolean') return null;
-  if (
-    !(
-      b.poolSize === undefined ||
-      b.poolSize === null ||
-      (typeof b.poolSize === 'number' && Number.isInteger(b.poolSize) && b.poolSize > 0)
-    )
-  ) {
-    return null;
-  }
+  if (!(b.poolSize === undefined || b.poolSize === null || isPoolSize(b.poolSize))) return null;
+  const poolsByType = parsePoolsByType(b.poolsByType);
+  if (!poolsByType) return null;
   if (
     !(b.dueAt === undefined || b.dueAt === null || (typeof b.dueAt === 'string' && !Number.isNaN(Date.parse(b.dueAt))))
   ) {
@@ -91,7 +106,8 @@ export function parseCreateSessionRequest(body: unknown): CreateSessionRequest |
     timeLimitS: b.timeLimitS,
     hintsEnabled: b.hintsEnabled,
     shuffle: b.shuffle,
-    poolSize: (b.poolSize as number | null | undefined) ?? null,
+    poolSize: Object.keys(poolsByType).length > 0 ? null : ((b.poolSize as number | null | undefined) ?? null),
+    poolsByType,
     dueAt: (b.dueAt as string | null | undefined) ?? null,
     improvementTaskIds,
     supportTaskIds,

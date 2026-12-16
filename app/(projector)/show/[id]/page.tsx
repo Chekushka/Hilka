@@ -84,7 +84,7 @@ export default async function ShowPage({ params }: { params: Promise<{ id: strin
           <p className="mb-5 text-lg text-ink-muted">
             {t('race.rules', { per: POINTS_PER_DIFFICULTY, bonus: FIRST_TRY_BONUS })}
           </p>
-          <RaceTrack large lanes={board.map(({ name, points, place }) => ({ name, points, place }))} possible={possiblePoints(session.tasks, session.assignment.poolSize)} />
+          <RaceTrack large lanes={board.map(({ name, points, place }) => ({ name, points, place }))} possible={possiblePoints(session.tasks, session.assignment)} />
         </section>
       )}
     </main>

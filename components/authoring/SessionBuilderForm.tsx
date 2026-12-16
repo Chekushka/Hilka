@@ -48,7 +48,7 @@ import { ROUTE_KEYS, type RouteKey, type StudentRoutes } from '@/lib/session/rou
 import type { LessonKind } from '@/lib/lessons/types';
 import type { SessionMode } from '@/lib/session/types';
 import type { TaskTag } from '@/lib/task/tags';
-import type { TaskType } from '@/lib/task/types';
+import { TASK_TYPES, type TaskType } from '@/lib/task/types';
 
 // Mirrors the database layer's shapes rather than importing them — the
 // database is off-limits to a client component, even for a type (CLAUDE.md
@@ -157,6 +157,9 @@ export function SessionBuilderForm({ classes, initialClassId, tasks, lessons }: 
   const [allowPaste, setAllowPaste] = useState(false);
   // Each student gets this many of the chosen tasks (lib/seed/assignment.ts); empty for all.
   const [poolSize, setPoolSize] = useState('');
+  // Or a pool per task type — "15 of the quiz tasks, 3 of the code tasks" — each empty for all of that type.
+  const [poolByType, setPoolByType] = useState(false);
+  const [typePoolSizes, setTypePoolSizes] = useState<Partial<Record<TaskType, string>>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedSession[] | null>(null);
@@ -235,6 +238,24 @@ export function SessionBuilderForm({ classes, initialClassId, tasks, lessons }: 
       .map((task) => ({ ...task, topicKey: task.topicSlug }))
   );
 
+  /** The main tasks of each type, in a fixed type order — the rows of the pools by type. */
+  function typeCounts(main: readonly string[]): { type: TaskType; count: number }[] {
+    return TASK_TYPES.map((type) => ({
+      type,
+      count: main.filter((id) => tasksById.get(id)?.type === type).length
+    })).filter(({ count }) => count > 0);
+  }
+
+  /** The pools by type to send: only a size that leaves some tasks of its type out. */
+  function typePoolsFor(main: readonly string[]): Partial<Record<TaskType, number>> {
+    const pools: Partial<Record<TaskType, number>> = {};
+    for (const { type, count } of typeCounts(main)) {
+      const size = Number(typePoolSizes[type] ?? '');
+      if (Number.isInteger(size) && size > 0 && size < count) pools[type] = size;
+    }
+    return pools;
+  }
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
@@ -255,6 +276,8 @@ export function SessionBuilderForm({ classes, initialClassId, tasks, lessons }: 
       return;
     }
 
+    const poolsByType = poolByType ? typePoolsFor(main) : {};
+
     setSaving(true);
     const response = await fetch('/api/sessions', {
       method: 'POST',
@@ -268,7 +291,8 @@ export function SessionBuilderForm({ classes, initialClassId, tasks, lessons }: 
         timeLimitS: !homework && timeLimitMinutes ? Number(timeLimitMinutes) * 60 : null,
         hintsEnabled,
         shuffle,
-        poolSize: poolSize && Number(poolSize) < main.length ? Number(poolSize) : null,
+        poolSize: !poolByType && poolSize && Number(poolSize) < main.length ? Number(poolSize) : null,
+        poolsByType,
         dueAt: due ? due.toISOString() : null,
         supportTaskIds: routeTaskIds.support,
         extensionTaskIds: routeTaskIds.extension,
@@ -369,7 +393,9 @@ export function SessionBuilderForm({ classes, initialClassId, tasks, lessons }: 
     .map((id) => tasksById.get(id))
     .filter((task): task is TaskOption => task !== undefined);
   const minutes = timeLimitMinutes === '' ? null : Number(timeLimitMinutes);
-  const mainCount = selectedTaskIds.filter((id) => !(homework && improvementIds.includes(id))).length;
+  const mainIds = selectedTaskIds.filter((id) => !(homework && improvementIds.includes(id)));
+  const mainCount = mainIds.length;
+  const mainTypeCounts = typeCounts(mainIds);
 
   return (
     <form onSubmit={handleSubmit} className="mt-5 grid items-start gap-5 lg:grid-cols-[17rem_minmax(0,1fr)_19rem]">
@@ -558,23 +584,74 @@ export function SessionBuilderForm({ classes, initialClassId, tasks, lessons }: 
           </label>
         )}
         <div className="flex flex-col gap-1.5">
-          <label className={labelClass} htmlFor="poolSize">
-            {t('sessionBuilder.poolLabel')}
-          </label>
-          <input
-            id="poolSize"
-            type="number"
-            min={1}
-            placeholder={t('sessionBuilder.poolPlaceholder')}
-            value={poolSize}
-            onChange={(event) => setPoolSize(event.target.value)}
-            className={`w-full ${fieldClass}`}
-          />
-          {poolSize !== '' && Number(poolSize) > 0 && Number(poolSize) < mainCount && (
-            <p className="text-xs text-ink-muted" data-testid="pool-note">
-              {t('sessionBuilder.poolNote', { k: Number(poolSize), n: mainCount })}
-            </p>
+          {!poolByType && (
+            <>
+              <label className={labelClass} htmlFor="poolSize">
+                {t('sessionBuilder.poolLabel')}
+              </label>
+              <input
+                id="poolSize"
+                type="number"
+                min={1}
+                placeholder={t('sessionBuilder.poolPlaceholder')}
+                value={poolSize}
+                onChange={(event) => setPoolSize(event.target.value)}
+                className={`w-full ${fieldClass}`}
+              />
+              {poolSize !== '' && Number(poolSize) > 0 && Number(poolSize) < mainCount && (
+                <p className="text-xs text-ink-muted" data-testid="pool-note">
+                  {t('sessionBuilder.poolNote', { k: Number(poolSize), n: mainCount })}
+                </p>
+              )}
+            </>
           )}
+          <label className="flex items-start gap-2 text-sm text-ink">
+            <input
+              type="checkbox"
+              checked={poolByType}
+              onChange={(event) => setPoolByType(event.target.checked)}
+              className="mt-0.5"
+              data-testid="builder-pool-by-type"
+            />
+            <span>
+              {t('sessionBuilder.poolByTypeLabel')}
+              <span className="block text-xs text-ink-muted">{t('sessionBuilder.poolByTypeNote')}</span>
+            </span>
+          </label>
+          {poolByType &&
+            (mainTypeCounts.length === 0 ? (
+              <p className="text-xs text-ink-muted">{t('sessionBuilder.poolByTypeEmpty')}</p>
+            ) : (
+              mainTypeCounts.map(({ type, count }) => {
+                const value = typePoolSizes[type] ?? '';
+                const size = Number(value);
+                return (
+                  <div key={type} className="flex flex-col gap-1">
+                    <label className="text-xs text-ink" htmlFor={`pool-${type}`}>
+                      {t('sessionBuilder.poolTypeLabel', { type: t(`task.types.${type}`), n: count })}
+                    </label>
+                    <input
+                      id={`pool-${type}`}
+                      type="number"
+                      min={1}
+                      max={count}
+                      placeholder={t('sessionBuilder.poolPlaceholder')}
+                      value={value}
+                      onChange={(event) =>
+                        setTypePoolSizes((previous) => ({ ...previous, [type]: event.target.value }))
+                      }
+                      className={`w-full ${fieldClass}`}
+                      data-testid={`pool-type-${type}`}
+                    />
+                    {value !== '' && Number.isInteger(size) && size > 0 && size < count && (
+                      <p className="text-xs text-ink-muted" data-testid={`pool-type-note-${type}`}>
+                        {t('sessionBuilder.poolTypeNote', { k: size, n: count })}
+                      </p>
+                    )}
+                  </div>
+                );
+              })
+            ))}
         </div>
 
         {lessons.length > 0 && (

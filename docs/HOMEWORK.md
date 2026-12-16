@@ -193,7 +193,11 @@ a verdict.
   tasks are parameterized ("3 з 5 завдань мають індивідуальні варіанти").
 - **A task pool per student.** The teacher picks, say, 8 tasks and "each student gets 5": the
   selection is seeded per student like variants. Neighbours can still help each other learn,
-  but they cannot hand over a complete homework.
+  but they cannot hand over a complete homework. **Built**, and also **by task type**: the
+  builder's «Окремий пул для кожного типу завдань» asks how many of each type's tasks every
+  student gets ("15 of the 20 quiz tasks, 3 of the 6 code tasks"); each type is drawn on its
+  own, and a type left empty goes to everyone in full. Stored as `sessions.task_pools`, with the
+  task ids of each pool, so a later change of a task's type never moves a draw.
 - **Shuffle** — `sessions.shuffle` is stored and never read. Implement it.
 - **Similar code across students.** The file-delivery hash flag (`lib/dashboard/shared-files.ts`)
   generalised to every code task, after normalising what copying changes cheaply: comments,

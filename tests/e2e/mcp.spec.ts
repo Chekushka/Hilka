@@ -175,6 +175,22 @@ test('an assistant with a teacher token creates a lesson with a route; revoking 
   expect(noZone.text).toContain('time zone offset');
   await tool('close_session', { sessionId: hw.id });
 
+  // Pools by task type: 2 of 4 quiz tasks and 1 of 3 code tasks each; both kinds of pool at once is refused.
+  const quizzes = (await tool('search_tasks', { grade: 7, type: 'quiz', limit: 4 })).data.tasks as { slug: string }[];
+  const codes = (await tool('search_tasks', { grade: 7, type: 'code', limit: 3 })).data.tasks as { slug: string }[];
+  const pooled = {
+    classes: [CLASS],
+    tasks: [...quizzes, ...codes].map((task) => task.slug),
+    kind: 'homework',
+    dueAt: due.toISOString(),
+    poolsByType: { quiz: 2, code: 1 }
+  };
+  expect((await tool('create_session', { ...pooled, poolSize: 3 })).isError).toBe(true);
+  const typed = await tool('create_session', pooled);
+  const [typedSession] = typed.data.sessions as { id: string; poolSize: number | null; poolsByType: unknown }[];
+  expect(typedSession).toMatchObject({ poolSize: null, poolsByType: { quiz: { size: 2, of: 4 }, code: { size: 1, of: 3 } } });
+  await tool('close_session', { sessionId: typedSession.id });
+
   // Revoked in the page, the token stops working on the next call.
   // Relative to where the login link left the page (its host carries the cookie), not the base URL.
   await page.goto(new URL('/tokens', page.url()).toString());

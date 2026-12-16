@@ -38,7 +38,7 @@ import { parseCreateSessionRequest } from '@/lib/session/create-request';
 import { ROUTE_KEYS, type RouteKey, type StudentRoutes } from '@/lib/session/routes';
 import type { SessionTaskSummary } from '@/lib/session/types';
 import { TASK_TAGS } from '@/lib/task/tags';
-import type { Task, TaskType } from '@/lib/task/types';
+import { TASK_TYPES, type Task } from '@/lib/task/types';
 
 export interface McpContext {
   teacher: Teacher;
@@ -46,7 +46,6 @@ export interface McpContext {
   origin: string;
 }
 
-const TASK_TYPES: readonly TaskType[] = ['quiz', 'predict', 'parsons', 'fill', 'code', 'fix'];
 const MAX_TASK_REFS = 60;
 const MAX_FULL_TASKS = 25;
 
@@ -212,6 +211,9 @@ function describeSession(session: TeacherSessionDetail, origin: string) {
     allowPaste: session.allowPaste,
     shuffle: session.assignment.shuffle,
     poolSize: session.assignment.poolSize,
+    poolsByType: Object.fromEntries(
+      session.assignment.pools.map((pool) => [pool.key, { size: pool.size, of: pool.taskIds.length }])
+    ),
     tasks: titles(session.tasks),
     improvementTasks: titles(session.improvementTasks),
     routes: {
@@ -450,6 +452,13 @@ export const MCP_TOOLS: McpTool<McpContext>[] = [
           minimum: 1,
           description: 'Each student gets only this many of the main tasks, chosen per student. Omit for all.'
         },
+        poolsByType: {
+          type: 'object',
+          properties: Object.fromEntries(TASK_TYPES.map((type) => [type, { type: 'integer', minimum: 1 }])),
+          additionalProperties: false,
+          description:
+            'Separate pools by task type, each drawn per student on its own: {"quiz": 15, "code": 3} gives every student 15 of the main quiz tasks and 3 of the main code tasks, and all main tasks of the types not named. Replaces poolSize.'
+        },
         dueAt: dueAtSchema,
         improvementTasks: taskRefs('Homework only: tasks offered to a student who lost points, to win them back.'),
         supportTasks: taskRefs('Extra tasks for the support (step-by-step) route.'),
@@ -474,6 +483,9 @@ export const MCP_TOOLS: McpTool<McpContext>[] = [
       if (homework && args.timeLimitMinutes !== undefined) return fail('timeLimitMinutes is for lessons only.');
       if (homework && args.race === true) return fail('The class race is for lessons only.');
       if (!homework && strList(args.improvementTasks).length > 0) return fail('improvementTasks are for homework only.');
+      if (args.poolSize !== undefined && args.poolsByType !== undefined) {
+        return fail('Give poolSize (one pool for all tasks) or poolsByType (a pool per task type), not both.');
+      }
       const due = typeof args.dueAt === 'string' ? parseDueAt(args.dueAt) : null;
       if (due && !due.ok) return fail(due.error);
 
@@ -529,6 +541,7 @@ export const MCP_TOOLS: McpTool<McpContext>[] = [
         hintsEnabled: args.hints !== false,
         shuffle: args.shuffle === true,
         poolSize: typeof args.poolSize === 'number' ? args.poolSize : null,
+        poolsByType: args.poolsByType,
         dueAt: due?.ok ? due.date.toISOString() : null,
         improvementTaskIds: lists.improvementTasks.ids,
         supportTaskIds: lists.supportTasks.ids,

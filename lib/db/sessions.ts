@@ -113,7 +113,7 @@ export async function getSessionForTeacher(
     tasks: await taskSummaries(db, row.session.taskIds),
     improvementTasks: await taskSummaries(db, row.session.improvementTaskIds),
     checks: checked ?? null,
-    assignment: { poolSize: row.session.poolSize, shuffle: row.session.shuffle },
+    assignment: { poolSize: row.session.poolSize, pools: row.session.pools, shuffle: row.session.shuffle },
     routes: {
       support: await taskSummaries(db, row.session.supportTaskIds),
       extension: await taskSummaries(db, row.session.extensionTaskIds),
@@ -229,7 +229,7 @@ export async function getOpenSessionByCode(code: string): Promise<JoinedSession 
     improvementTasks: orderSessionTasks(row.session.improvementTaskIds, joined),
     hintsEnabled: row.session.hintsEnabled,
     timeLimitS: row.session.timeLimitS,
-    assignment: { poolSize: row.session.poolSize, shuffle: row.session.shuffle },
+    assignment: { poolSize: row.session.poolSize, pools: row.session.pools, shuffle: row.session.shuffle },
     dueAt: row.session.dueAt?.toISOString() ?? null,
     game: row.session.game,
     allowPaste: row.session.allowPaste
@@ -267,6 +267,7 @@ export async function getAttemptContext(
   // Only the student's own tasks: with a pool, another student's task is not theirs to answer.
   const taskIds = assignTasks(row.session.taskIds, sessionId, seedKeyOf(student), {
     poolSize: row.session.poolSize,
+    pools: row.session.pools,
     shuffle: false
   });
   const { routeTasks, studentRoutes } = routesOf(row.session);

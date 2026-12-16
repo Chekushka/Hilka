@@ -529,6 +529,53 @@ test('a pool gives each student their own tasks in their own order, and the serv
   await expect(row.getByRole('img', { name: /не призначено цьому учневі/ })).toHaveCount(1);
 });
 
+const AREA = 'Площа прямокутника';
+const PERIMETER = 'Периметр прямокутника';
+
+test('pools by task type give each student their share of each type', async ({ browser, page }) => {
+  await loginAsTeacher(page);
+  await page.getByRole('link', { name: 'Нове заняття' }).click();
+  await page.locator('#class').selectOption({ label: 'Демонстраційний клас' });
+  await page.getByLabel('Режим').selectOption('graded');
+  for (const title of [MAIN, RANGE, INT_DIV, AREA, PERIMETER]) {
+    await page.locator('#taskSearch').fill(title);
+    await page.getByRole('listitem').filter({ has: page.getByText(title, { exact: true }) }).getByRole('checkbox').check();
+  }
+  await page.getByTestId('builder-pool-by-type').check();
+  await expect(page.getByLabel('Скільки завдань дістається кожному учню')).toHaveCount(0);
+  await page.getByTestId('pool-type-quiz').fill('1');
+  await page.getByTestId('pool-type-code').fill('1');
+  await expect(page.getByTestId('pool-type-note-quiz')).toHaveText('Кожен учень отримає 1 з 3 — свій набір, завжди той самий.');
+  await expect(page.getByTestId('pool-type-note-code')).toHaveText('Кожен учень отримає 1 з 2 — свій набір, завжди той самий.');
+  await page.getByRole('button', { name: 'Створити заняття' }).click();
+  await expect(page.getByText('Заняття створено. Код для учнів:')).toBeVisible({ timeout: 10_000 });
+  const code = ((await page.locator('p.font-mono.text-2xl').textContent()) ?? '').trim();
+  const sessionUrl = (await page.getByRole('link', { name: 'Переглянути заняття' }).getAttribute('href')) ?? '';
+
+  // The teacher's page lists all five; which of them are code tasks.
+  await page.evaluate((url) => window.location.assign(url), sessionUrl);
+  await expect(page.locator('li[data-task-id]')).toHaveCount(5);
+  const idOf = async (title: string) =>
+    (await page.locator('li[data-task-id]').filter({ hasText: title }).first().getAttribute('data-task-id'))!;
+  const codeIds = [await idOf(AREA), await idOf(PERIMETER)];
+
+  for (const name of ['Олена', 'Тарас']) {
+    const student = await (await browser.newContext()).newPage();
+    await student.goto(`/s/${code.toLowerCase()}`);
+    await student.getByRole('button', { name, exact: true }).click();
+    const taskButtons = student.locator('button[data-task-id]');
+    await expect(taskButtons).toHaveCount(2);
+    const mine = await taskButtons.evaluateAll((buttons) => buttons.map((button) => button.getAttribute('data-task-id')));
+    expect(mine.filter((id) => codeIds.includes(id!))).toHaveLength(1);
+    await student.context().close();
+  }
+
+  // On the class table, each student has two tasks, and three are marked as not theirs.
+  const row = page.locator('tr', { has: page.getByRole('link', { name: /Олена/ }) });
+  await expect(row).toContainText('0 з 2');
+  await expect(row.getByRole('img', { name: /не призначено цьому учневі/ })).toHaveCount(3);
+});
+
 const DISCOUNT = 'Ціна зі знижкою (свій відсоток)';
 const POLYGON = 'Заповни пропуски: свій многокутник';
 

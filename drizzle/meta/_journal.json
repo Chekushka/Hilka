@@ -113,6 +113,13 @@
       "when": 1796907774255,
       "tag": "0015_add_session_allow_paste",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797404481692,
+      "tag": "0016_add_session_task_pools",
+      "breakpoints": true
     }
   ]
 }
