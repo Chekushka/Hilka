@@ -5,13 +5,16 @@ Entry point for Claude Code sessions on this repository.
 ## Read order
 
 1. This file.
-2. `docs/AI_CONTEXT.md` — architecture and decisions.
-3. `docs/TASKS.md` — current state and what to pick up next.
+2. `docs/AI_CONTEXT.md` — architecture and decisions. Read "What This Project Is",
+   "Architecture" and "Gotchas"; read any other section when the work touches its subject.
+3. `docs/TASKS.md` — current state and what to pick up next. Too large to read whole: search it
+   for 🔶, ❌ and `- [ ]` to see what is open, then read the section for the area you work on.
 
 Then, depending on the work:
 - `docs/TASK_SCHEMA.md` — before touching task types, checks, the evaluator, or authoring UI.
 - `docs/CURRICULUM.md` — before planning content, topics, or the execution layer.
-- `docs/SPIKE.md` — the open verification questions. Nothing is built before it passes.
+- `docs/SPIKE.md` — before changing the runner or the Skulpt version. What was verified about
+  the engine, and the harness to re-run.
 - `docs/design-brief-python-platform.md` — before building any student-facing screen.
 - `docs/CI_CD.md` — before touching workflows, deploys, or the guardrail script.
 - `docs/HOMEWORK.md` — before touching homework (remote, multi-day sessions), session limits or
@@ -47,8 +50,8 @@ one, stop and raise it instead of working around it.
 - Code, comments, identifiers, commit messages and all documentation: **English**.
 - All user-facing strings: **Ukrainian**, in `messages/uk.json`. No Ukrainian string literals
   in components. Task content and error-humanization rules are data and are the exception.
-- Design tokens are CSS custom properties; Tailwind config references them. No hard-coded hex
-  values in components.
+- Design tokens are CSS custom properties, mapped for Tailwind in `app/globals.css`. No
+  hard-coded hex values in components.
 - Commit messages describe the change, nothing else.
 - TypeScript strict mode. No `any` in `lib/checker/` or `lib/runner/` — these two are the parts
   that must survive being moved to the server.
@@ -79,11 +82,15 @@ one, stop and raise it instead of working around it.
 
 ## Current state
 
-The spike is answered (`docs/SPIKE.md`) and Skulpt stayed. Built so far: the entry page and app
-shell, the runner, the check
-evaluator, error humanization, the database layer, practice mode, sessions, a read-only teacher
-dashboard, task authoring, all six task types end to end, the 8×8 grid robot (secondary to turtle), and lessons (mandatory/practice) with grade 7 content for lessons 25–42 and grade 8 content for lessons 43–61 (projects included), the practice meta layer
-(XP, levels and a character they dress up, the garden), homework (deadline, late credit, fixes, improvement tasks, device marks,
-and the class check that confirms it), task tags with a filterable catalog, and routes — extra
-support or extension tasks for particular students in one session, never a label on the roster. A browser marked as a school computer (`/school`) keeps no student's data past their visit. A session refuses code pasted into the editor from outside unless the teacher allows it (`lib/task/paste-guard.ts`). Since then: a projector window for the session code with links to the session and to each task, a lesson's theory on the projector led by the teacher (`/present/[lesson]`), unfinished answers kept across tasks (`lib/task/draft.ts`), drag tasks (`fill` with a word bank), memory and flowchart pictures in the theory (`lib/lessons/visuals.ts`), and the class race — an opt-in leaderboard for a lesson (`lib/game/race.ts`). An MCP endpoint (`/api/mcp`, a teacher's personal access token from `/tokens`) lets Claude Code create sessions and routes as that teacher. The authoring forms build checks, cases and hints visually. Grade 9 has lessons 24–38 (lists, strings, the Caesar cipher, a turtle project, a random game, try-except, testing); its project lessons 39–44 have no content. `docs/TASKS.md` is the map —
-read it rather than guessing from the folder tree.
+The spike passed and Skulpt stayed; the platform is built and live. `docs/TASKS.md` is the map of
+what exists — read it rather than guessing from the folder tree. Decisions the code does not
+explain:
+
+- The 8×8 grid robot is secondary to turtle: additional tasks only, never a lesson's core.
+- Routes give particular students support or extension tasks in one session. They are never a
+  label on the roster.
+- A browser marked as a school computer (`/school`) keeps no student's data past their visit.
+- A session refuses code pasted into the editor from outside unless the teacher allows it
+  (`lib/task/paste-guard.ts`).
+- The class race is opt-in for each lesson.
+- Grade 9 project lessons 39–44 have no content yet.

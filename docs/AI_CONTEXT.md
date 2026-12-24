@@ -1,15 +1,15 @@
 # Python Learning Platform — AI Context File
 
-> **Read order for any session:** CLAUDE.md → this file → TASKS.md.
+> **Read order for any session:** CLAUDE.md, which says which sections of this file and of
+> TASKS.md to read.
 > Read TASK_SCHEMA.md before touching task types, checks, or the authoring UI.
 > Read CURRICULUM.md before planning content or the execution layer.
 > Update TASKS.md as work progresses. Do not update this file for routine progress —
 > only when architecture or conventions actually change.
 >
-> **Status: under construction.** The spike passed, the runner, checker, error humanization and
-> the database layer exist; everything student- and teacher-facing above one practice task does
-> not. TASKS.md is the truthful map of what is built. Anything here that no code implements yet
-> is a decision, not a description. Unverified assumptions are collected in SPIKE.md.
+> **Status: built and live.** TASKS.md is the truthful map of what is built. Anything here that
+> no code implements yet is a decision, not a description. What was verified about the engine is
+> in SPIKE.md.
 
 ## What This Project Is
 
