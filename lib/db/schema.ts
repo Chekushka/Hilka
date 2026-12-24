@@ -232,6 +232,8 @@ export const sessions = pgTable(
     // (lib/task/paste-guard.ts), so code has to be typed. Off by default —
     // sessions made before the column too — and the teacher can allow it.
     allowPaste: boolean('allow_paste').notNull().default(false),
+    // When the teacher last opened it again after it had closed; null if never.
+    // A lesson closes itself a day after this, or after `created_at` (lib/session/lifetime.ts).
     opensAt: timestamp('opens_at', { withTimezone: true }),
     closesAt: timestamp('closes_at', { withTimezone: true }),
     // Homework only. Work after it is still accepted, for less credit.
