@@ -20,6 +20,8 @@ import type { Task } from './types';
 /** One passed attempt to re-check, as `GET /api/dashboard/sessions/[id]/recheck` sends it. */
 export interface RecheckItem {
   attemptId: string;
+  /** The roster entry's id: what the student card is opened by. */
+  studentId: string;
   studentName: string;
   taskTitle: string;
   createdAt: string;

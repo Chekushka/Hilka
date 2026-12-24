@@ -31,6 +31,12 @@ export interface ReadyMessage {
   type: 'ready';
 }
 
+/** The engine did not load, or broke outside any program: nothing more will come from this worker. */
+export interface CrashedMessage {
+  type: 'crashed';
+  message: string;
+}
+
 export interface StdoutMessage {
   type: 'stdout';
   id: number;
@@ -66,4 +72,10 @@ export interface ParsedMessage {
   result: ParseResult;
 }
 
-export type FromWorker = ReadyMessage | StdoutMessage | InputRequestMessage | DoneMessage | ParsedMessage;
+export type FromWorker =
+  | ReadyMessage
+  | CrashedMessage
+  | StdoutMessage
+  | InputRequestMessage
+  | DoneMessage
+  | ParsedMessage;

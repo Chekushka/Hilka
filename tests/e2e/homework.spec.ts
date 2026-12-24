@@ -134,13 +134,15 @@ test('a failed first Check can be fixed twice for 70%, then the improvement task
   await expect(student.getByRole('heading', { name: 'Зараховано' })).toBeVisible();
   await expect(student.getByText('Зараховано після виправлення — на 70%.')).toBeVisible();
 
-  // The server refuses a Check the rules do not allow, whatever the room shows.
+  // The server refuses a Check the rules do not allow, whatever the room shows. A new one,
+  // without the stored attempt's id: the same attempt sent again is answered as stored.
+  const another = { ...JSON.parse(passingBody), id: undefined };
   const refused = await student.evaluate(
     (body) =>
       fetch('/api/attempts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).then(
         (response) => response.status
       ),
-    passingBody
+    JSON.stringify(another)
   );
   expect(refused).toBe(409);
   await student.context().close();
@@ -443,6 +445,10 @@ print(sign(int(input())))
   await expect(result).toContainText('Не проходять перевірку: 1 з 4');
   await expect(result).toContainText('Ігор');
   await expect(result).not.toContainText('Олена');
+  // The finding opens that student's card, at the attempt.
+  await result.getByRole('link', { name: /Ігор/ }).click();
+  await expect(page.getByRole('heading', { name: 'Ігор' })).toBeVisible();
+  await page.goBack();
 
   // The cards say what was observed, in plain words.
   await row('Соломія').getByRole('link', { name: /Соломія/ }).click();

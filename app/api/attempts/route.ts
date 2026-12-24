@@ -19,14 +19,20 @@
  * once a point is lost. The room alone could be reloaded around. Over the
  * limit, the answer is 409 and nothing is recorded. Each attempt carries this
  * browser's device mark (lib/session/device-cookie.ts).
+ *
+ * The browser sends an attempt again until it gets an answer
+ * (lib/session/outbox.ts), so the same id may arrive twice: the second time
+ * answers 200 and stores nothing — also once the session has closed, or the
+ * task has no Check left, since the first one was accepted.
  */
 import { NextResponse } from 'next/server';
 import { seedKeyOf } from '@/lib/classes/roster';
-import { hashSource, recordAttempt } from '@/lib/db/attempts';
+import { hashSource, isAttemptStored, recordAttempt } from '@/lib/db/attempts';
 import { getDb } from '@/lib/db/client';
 import { getAttemptContext, listOwnAttempts, lockStudentTask } from '@/lib/db/sessions';
 import { getPublishedTaskById } from '@/lib/db/tasks';
 import { canSubmit } from '@/lib/homework/rules';
+import { isUuid } from '@/lib/lessons/authoring';
 import { deriveSeed } from '@/lib/seed';
 import { deviceId } from '@/lib/session/device-cookie';
 import { parseActivity } from '@/lib/task/activity';
@@ -36,6 +42,7 @@ function isValidBody(body: unknown): body is AttemptInput {
   if (typeof body !== 'object' || body === null) return false;
   const b = body as Record<string, unknown>;
   return (
+    (b.id === undefined || (typeof b.id === 'string' && isUuid(b.id))) &&
     typeof b.sessionId === 'string' &&
     typeof b.studentId === 'string' &&
     typeof b.taskId === 'string' &&
@@ -65,6 +72,7 @@ export async function POST(request: Request) {
 
   const context = await getAttemptContext(body.sessionId, body.taskId, body.studentId);
   if (!context) {
+    if (await isAttemptStored(body)) return NextResponse.json({ id: body.id });
     return NextResponse.json({ error: 'invalid_session' }, { status: 403 });
   }
 
@@ -73,8 +81,10 @@ export async function POST(request: Request) {
   const { student } = context;
   // The variant this student was served (the task route derives the same), kept with the attempt.
   const seed = deriveSeed(body.sessionId, seedKeyOf(student), body.taskId);
-  const id = await getDb().transaction(async (tx) => {
+  const outcome = await getDb().transaction(async (tx) => {
     await lockStudentTask(tx, body.sessionId, student.id, body.taskId);
+    // Under the lock, so two copies sent at once cannot both be new.
+    if (await isAttemptStored(body, tx)) return { id: body.id, status: 200 };
     const prior = await listOwnAttempts(body.sessionId, student.id, tx);
     if (!canSubmit(context.rules, body.taskId, prior)) return null;
     // Paste and edit counts are kept for homework only (decided with the project owner, docs/HOMEWORK.md).
@@ -85,10 +95,10 @@ export async function POST(request: Request) {
       { sourceHash, deviceId: device, activity },
       tx
     );
-    return recorded.id;
+    return { id: recorded.id, status: 201 };
   });
-  if (id === null) {
+  if (outcome === null) {
     return NextResponse.json({ error: 'no_checks_left' }, { status: 409 });
   }
-  return NextResponse.json({ id }, { status: 201 });
+  return NextResponse.json({ id: outcome.id }, { status: outcome.status });
 }

@@ -35,7 +35,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ code
     getStudentRouteTasks(session.id, student.id)
   ]);
   const state: OwnSessionState = {
-    attempts: rows.map(({ taskId, passed, score, hintsUsed, createdAt }) => ({
+    attempts: rows.map(({ id, taskId, passed, score, hintsUsed, createdAt }) => ({
+      id,
       taskId,
       passed,
       score,

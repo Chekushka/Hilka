@@ -291,9 +291,32 @@ nothing about a student behind; every other browser behaves as before.
   session code — with the unfinished answers typed in that room (`lib/task/draft.ts`), also in
   `sessionStorage`. Practice drafts follow practice progress: dropped on idle, and «Завершити»
   takes every draft, a session's included.
+- **Unsent attempts** (below) are in `sessionStorage` too. «Завершити» forgets them, but first says
+  that a handed-in answer is not stored yet and would be lost.
 - The progress endpoints' rate limits are a classroom's worth per IP, since a class sits behind
   one school address and every student now saves and restores through them
   (`lib/practice/progress-rate-limiter.ts`).
+
+## Unsent attempts
+
+The room shows a Check's result from the browser's own checker, before the server has the attempt.
+So every attempt goes through an outbox (`lib/session/outbox.ts`, pure; browser side
+`use-attempt-outbox.ts`) that keeps it in `sessionStorage` until the server has answered for it,
+and sends it again after a lost connection, a timeout or a 5xx.
+
+- **Sent twice, stored once.** The browser mints the attempt's uuid and it becomes the row's id.
+  `POST /api/attempts` answers 200 for one it already has, 201 for a new one.
+- **Only this app's own answer is final** (`outcomeOf`): `stored`, 409 `no_checks_left`, 403
+  `invalid_session`, 400 `invalid_body`, 413. A school proxy's 200 or 403 page is not an answer.
+- **Order holds per task**, since a graded task counts its first attempt; one stuck task does not
+  hold up the others.
+- **The student is told** by `SaveStatus` from the first failed send, never about one still on
+  its way. An unsent Check counts as used, also after a reload (`own-attempts.ts`).
+- **The server dates the attempt when it arrives.** Homework handed in offline before the deadline
+  and stored after it counts as late: the browser's clock cannot be trusted with that. The student
+  card shows the time; the teacher decides.
+- Closing the tab loses what is unsent; the browser asks first. `localStorage` would survive that,
+  but would leave a student's answer on a shared computer.
 
 ## Teacher Auth
 
@@ -402,6 +425,7 @@ interface PythonRunner {
   // Parse only, nothing executes: file delivery's upload linter reads the tree first.
   // The tree is engine-neutral and CPython-`ast`-shaped (PyAstNode), not Skulpt's.
   parse(code: string): Promise<ParseResult>;
+  // warmUp() and run() reject only when the engine itself is gone; the next call starts a new one.
 }
 
 interface RunResult {
@@ -1013,7 +1037,7 @@ the grade 9 ones check invariants with `expr` instead, and `npm run verify:refer
 --repeat-each` is how to prove one is not luck.
 
 **The room shows a result before the attempt is stored.** `SessionRoom` posts `POST /api/attempts`
-in the background, best-effort, and shows «Готово!» from the browser's own Check. A spec that closes
+in the background ("Unsent attempts") and shows «Готово!» from the browser's own Check. A spec that closes
 a student's browser right after the result can cancel that request on a slow runner, and whatever it
 then asserts about stored attempts (similar code, grades, late marks) silently has one student
 fewer — `homework.spec.ts`'s facts test failed in CI exactly so, with Тарас's renamed copy never
@@ -1022,6 +1046,15 @@ stored and nobody's code «схожий». Wait for the `/api/attempts` response
 race card re-read its board when the room's attempt list grew, which is before the attempt is
 stored, so it showed the old points until its next 10 s poll (`classroom-extras.spec.ts` failed in
 CI so). It now re-reads when `POST /api/attempts` answers.
+A spec that replays a posted body to test a refusal must drop its `id`: the same attempt sent
+again is answered 200 as already stored, not 409.
+
+**`worker.onerror` does not hear about a failed `importScripts`.** In the built app the bundler
+evaluates the worker's module inside a promise, so an exception at its top level becomes an
+unhandled rejection inside the worker and the page hears nothing: Skulpt that did not load used to
+mean «Готую Python…» forever. `lib/runner/worker.ts` catches it and posts `crashed` instead. A
+worker chunk that never loads is still silent, which is why `EngineLoading` offers to start over
+after 20 s.
 
 **Playwright's `keyboard.insertText` is a paste to the paste guard.** CodeMirror sees it as one typed
 insertion of the whole string — exactly what a phone keyboard's clipboard strip produces — so in a

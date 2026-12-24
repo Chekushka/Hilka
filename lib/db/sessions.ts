@@ -284,6 +284,7 @@ export interface OwnAttemptRow extends OwnAttempt {
 export async function listOwnAttempts(sessionId: string, studentId: string, db: Executor = getDb()): Promise<OwnAttemptRow[]> {
   const rows = await db
     .select({
+      id: attempts.id,
       taskId: attempts.taskId,
       passed: attempts.passed,
       score: attempts.score,
