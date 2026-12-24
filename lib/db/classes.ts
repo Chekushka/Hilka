@@ -5,6 +5,7 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { RosterStudent } from '@/lib/classes/roster';
 import type { SessionKind, SessionMode } from '@/lib/session/types';
+import { isUuid } from '@/lib/uuid';
 import { getDb } from './client';
 import { attempts, classes, sessions } from './schema';
 
@@ -43,6 +44,7 @@ export async function getClassWithRosterForTeacher(
   classId: string,
   teacherId: string
 ): Promise<ClassWithRoster | null> {
+  if (!isUuid(classId)) return null;
   const [row] = await getDb()
     .select({ id: classes.id, title: classes.title, grade: classes.grade, students: classes.students })
     .from(classes)

@@ -7,18 +7,23 @@
  * SUPERUSER_EMAIL, after the response, so its timing gives nothing away.
  */
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http/body';
+import { clientKey } from '@/lib/http/client-key';
 import { buildAccessRequestEmail } from '@/lib/auth/access-email';
-import { clientKey, signupLimiter } from '@/lib/auth/auth-rate-limit';
+import { signupLimiter } from '@/lib/auth/auth-rate-limit';
 import { deliverInBackground } from '@/lib/auth/deliver-email';
 import { isPlausibleEmail, normalizeEmail } from '@/lib/auth/email';
 import { superuserEmail } from '@/lib/auth/superuser';
 import { requestTeacherAccess } from '@/lib/db/teachers';
 
+const MAX_BODY_BYTES = 4 * 1024;
+
 export async function POST(request: Request) {
   if (!signupLimiter.attempt(clientKey(request))) {
     return NextResponse.json({ error: 'rate_limited' }, { status: 429 });
   }
-  const body: unknown = await request.json().catch(() => null);
+  const read = await readJson(request, MAX_BODY_BYTES);
+  const body = read.ok ? read.value : null;
   const raw = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).email : undefined;
   if (typeof raw !== 'string') {
     return NextResponse.json({ error: 'invalid_body' }, { status: 400 });

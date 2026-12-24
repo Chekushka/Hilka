@@ -18,6 +18,7 @@ import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Check } from '@/lib/checker';
 import { normalizeTags, type TaskTag } from '@/lib/task/tags';
 import type { Reference, RunCase, TaskPayload, TaskRevision, TaskStatus, TaskType } from '@/lib/task/types';
+import { isUuid } from '@/lib/uuid';
 import { getDb } from './client';
 import { tasks, topics } from './schema';
 import type { TaskRow } from './task-mapping';
@@ -43,9 +44,11 @@ export interface DraftTaskInput {
   tags?: TaskTag[];
 }
 
-/** True for a Postgres unique-violation — the slug is already taken. */
+/** True for a Postgres unique-violation — the slug is already taken. Drizzle wraps the driver's error as its `cause`. */
 export function isUniqueViolation(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && (error as { code?: string }).code === '23505';
+  if (typeof error !== 'object' || error === null) return false;
+  const { code, cause } = error as { code?: unknown; cause?: unknown };
+  return code === '23505' || isUniqueViolation(cause);
 }
 
 export async function createDraftTask(input: DraftTaskInput): Promise<{ id: string }> {
@@ -71,6 +74,7 @@ export async function createDraftTask(input: DraftTaskInput): Promise<{ id: stri
 }
 
 export async function getTaskForAuthoring(id: string): Promise<TaskRow | null> {
+  if (!isUuid(id)) return null;
   const [row] = await getDb().select().from(tasks).where(eq(tasks.id, id)).limit(1);
   return row ?? null;
 }
@@ -227,6 +231,7 @@ export async function publishRevision(
  * the task does not exist.
  */
 export async function setTaskTags(id: string, tags: TaskTag[]): Promise<boolean> {
+  if (!isUuid(id)) return false;
   const rows = await getDb()
     .update(tasks)
     .set({ tags: normalizeTags(tags) })

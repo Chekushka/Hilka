@@ -5,7 +5,9 @@
  * answer in the session is checked again here, in the teacher's browser, by
  * the same checker the student's room used (lib/task/recheck.ts). A stored
  * answer that does not pass is listed as a fact, never a verdict — the
- * teacher opens the student card and decides. Nothing is written anywhere.
+ * teacher opens the student card and decides. One that could not be checked
+ * is listed by name too: a skipped attempt nobody sees is a way around the
+ * re-check. Nothing is written anywhere.
  */
 import { useState } from 'react';
 import { formatClock } from '@/lib/dashboard/time';
@@ -16,8 +18,14 @@ import { recheckAnswer, type RecheckItem } from '@/lib/task/recheck';
 type Phase =
   | { kind: 'idle' }
   | { kind: 'running'; done: number; total: number }
-  | { kind: 'done'; checked: number; failing: RecheckItem[]; skipped: number }
+  | { kind: 'done'; checked: number; failing: RecheckItem[]; skipped: RecheckItem[] }
   | { kind: 'error' };
+
+const attemptHref = (sessionId: string, item: RecheckItem) =>
+  `/dashboard/sessions/${sessionId}/students/${encodeURIComponent(item.studentId)}#attempt-${item.attemptId}`;
+
+const itemText = (item: RecheckItem) =>
+  t('dashboard.recheckFailingItem', { name: item.studentName, task: item.taskTitle, time: formatClock(item.createdAt) });
 
 export function RecheckPanel({ sessionId }: { sessionId: string }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
@@ -32,13 +40,13 @@ export function RecheckPanel({ sessionId }: { sessionId: string }) {
       await runner.warmUp();
       const failing: RecheckItem[] = [];
       let checked = 0;
-      let skipped = 0;
+      const skipped: RecheckItem[] = [];
       for (const [index, item] of items.entries()) {
         setPhase({ kind: 'running', done: index, total: items.length });
         const verdict = item.task
           ? await recheckAnswer(item.task, item.submittedAnswer, (code, options) => runner.run(code, options))
           : 'unreadable';
-        if (verdict === 'unreadable') skipped += 1;
+        if (verdict === 'unreadable') skipped.push(item);
         else checked += 1;
         if (verdict === 'fails') failing.push(item);
       }
@@ -84,15 +92,8 @@ export function RecheckPanel({ sessionId }: { sessionId: string }) {
               <ul className="list-disc pl-5 text-ink">
                 {phase.failing.map((item) => (
                   <li key={item.attemptId}>
-                    <a
-                      href={`/dashboard/sessions/${sessionId}/students/${encodeURIComponent(item.studentId)}#attempt-${item.attemptId}`}
-                      className="hover:text-accent"
-                    >
-                      {t('dashboard.recheckFailingItem', {
-                        name: item.studentName,
-                        task: item.taskTitle,
-                        time: formatClock(item.createdAt)
-                      })}
+                    <a href={attemptHref(sessionId, item)} className="hover:text-accent">
+                      {itemText(item)}
                     </a>
                   </li>
                 ))}
@@ -100,7 +101,23 @@ export function RecheckPanel({ sessionId }: { sessionId: string }) {
               <p className="text-ink-muted">{t('dashboard.recheckFailingNote')}</p>
             </>
           )}
-          {phase.skipped > 0 && <p className="text-ink-muted">{t('dashboard.recheckSkipped', { n: phase.skipped })}</p>}
+          {phase.skipped.length > 0 && (
+            <div data-testid="recheck-skipped">
+              <p className="font-semibold text-ink">{t('dashboard.recheckSkippedTitle', { n: phase.skipped.length })}</p>
+              <ul className="list-disc pl-5 text-ink">
+                {phase.skipped.map((item) => (
+                  <li key={item.attemptId}>
+                    <a href={attemptHref(sessionId, item)} className="hover:text-accent">
+                      {t(item.task ? 'dashboard.recheckSkippedUnreadable' : 'dashboard.recheckSkippedVersion', {
+                        item: itemText(item)
+                      })}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-ink-muted">{t('dashboard.recheckSkippedNote')}</p>
+            </div>
+          )}
         </div>
       )}
     </section>

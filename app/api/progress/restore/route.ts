@@ -7,16 +7,21 @@
  * saves moments later.
  */
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http/body';
+import { clientKey } from '@/lib/http/client-key';
 import { getProgressCodeStateAndTouch } from '@/lib/db/progress-codes';
 import { isValidProgressCode, normalizeProgressCode } from '@/lib/practice/code';
-import { progressClientKey, progressRestoreLimiter } from '@/lib/practice/progress-rate-limiter';
+import { progressRestoreLimiter } from '@/lib/practice/progress-rate-limiter';
+
+const MAX_BODY_BYTES = 4 * 1024;
 
 export async function POST(request: Request) {
-  if (!progressRestoreLimiter.attempt(progressClientKey(request))) {
+  if (!progressRestoreLimiter.attempt(clientKey(request))) {
     return NextResponse.json({ error: 'rate_limited' }, { status: 429 });
   }
 
-  const body: unknown = await request.json().catch(() => null);
+  const read = await readJson(request, MAX_BODY_BYTES);
+  const body = read.ok ? read.value : null;
   const rawCode =
     typeof body === 'object' && body !== null ? (body as Record<string, unknown>).code : undefined;
   if (typeof rawCode !== 'string') {

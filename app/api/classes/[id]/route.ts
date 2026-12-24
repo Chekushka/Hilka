@@ -9,7 +9,7 @@ import { NextResponse } from 'next/server';
 import { getCurrentTeacher } from '@/lib/auth/current-teacher';
 import { parseClassBody, readStudents } from '@/lib/classes/body';
 import { deleteClass, getClassWithRosterForTeacher, updateClass } from '@/lib/db/classes';
-import { isUuid } from '@/lib/lessons/authoring';
+import { isUuid } from '@/lib/uuid';
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const teacher = await getCurrentTeacher();

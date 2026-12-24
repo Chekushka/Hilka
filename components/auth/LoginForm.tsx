@@ -15,7 +15,7 @@ interface RequestLinkResponse {
 
 export function LoginForm() {
   const [email, setEmail] = useState('');
-  const [status, setStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
+  const [status, setStatus] = useState<'idle' | 'sending' | 'sent' | 'rate_limited' | 'error'>('idle');
   const [devLoginUrl, setDevLoginUrl] = useState<string | null>(null);
 
   async function handleSubmit(event: FormEvent) {
@@ -25,7 +25,11 @@ export function LoginForm() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email })
-    });
+    }).catch(() => null);
+    if (!response?.ok) {
+      setStatus(response?.status === 429 ? 'rate_limited' : 'error');
+      return;
+    }
     const data: RequestLinkResponse = await response.json();
     setDevLoginUrl(data.devLoginUrl ?? null);
     setStatus('sent');
@@ -60,6 +64,11 @@ export function LoginForm() {
         onChange={(event) => setEmail(event.target.value)}
         className="rounded-md border border-line bg-surface px-3 py-2 text-ink"
       />
+      {(status === 'rate_limited' || status === 'error') && (
+        <p role="alert" className="text-sm text-attention">
+          {t(status === 'rate_limited' ? 'auth.linkRateLimited' : 'auth.linkError')}
+        </p>
+      )}
       <button
         type="submit"
         disabled={status === 'sending'}

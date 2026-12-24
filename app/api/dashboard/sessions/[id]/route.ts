@@ -16,7 +16,7 @@ import {
   setSessionDueAt,
   setSessionGame
 } from '@/lib/db/sessions';
-import { isUuid } from '@/lib/lessons/authoring';
+import { isUuid } from '@/lib/uuid';
 
 type Body =
   | { action: 'close' }

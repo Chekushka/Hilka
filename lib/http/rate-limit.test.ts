@@ -32,6 +32,20 @@ describe('createFixedWindowLimiter', () => {
   });
 });
 
+describe('memory', () => {
+  it('forgets callers whose window has passed', () => {
+    const limiter = createFixedWindowLimiter(1, 1000);
+    for (let i = 0; i < 50; i++) limiter.attempt(`early-${i}`, 100);
+    limiter.attempt('late', 1050);
+    expect(limiter.size).toBe(51);
+    limiter.attempt('next', 1100);
+    // Swept at most once a window, and never a caller still inside theirs.
+    limiter.attempt('last', 2050);
+    expect(limiter.size).toBe(2);
+    expect(limiter.attempt('next', 2051)).toBe(false);
+  });
+});
+
 describe('isBlocked', () => {
   it('reports a spent window without recording an attempt, and clears when the window passes', () => {
     const limiter = createFixedWindowLimiter(2, 1000);

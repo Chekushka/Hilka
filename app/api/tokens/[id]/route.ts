@@ -6,7 +6,7 @@
 import { NextResponse } from 'next/server';
 import { getCurrentTeacher } from '@/lib/auth/current-teacher';
 import { revokeApiToken } from '@/lib/db/api-tokens';
-import { isUuid } from '@/lib/lessons/authoring';
+import { isUuid } from '@/lib/uuid';
 
 export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const teacher = await getCurrentTeacher();

@@ -297,6 +297,23 @@ nothing about a student behind; every other browser behaves as before.
   one school address and every student now saves and restores through them
   (`lib/practice/progress-rate-limiter.ts`).
 
+## Public Endpoints
+
+Several routes answer anyone: attempts, progress codes, sign-up, both logins, unmatched errors.
+What holds for each of them:
+
+- The body is read by `readJson` (`lib/http/body.ts`), which stops at a size limit and answers 413.
+- Each has a rate limit (`lib/http/rate-limit.ts`) sized for a whole class behind one school
+  address. Over it is 429; for an attempt that only means later, since the outbox sends it again.
+- An attempt's body goes through `parseAttemptBody` (`lib/session/attempt-body.ts`), which refuses
+  only what cannot be an attempt. Odd counts are brought into range and characters Postgres
+  refuses are replaced, because a 500 would make the browser send the same answer again for ever.
+- The task version an attempt claims is capped at the published one. An older one is honest when a
+  task was republished during the lesson, so it is kept — and the teacher's re-check lists by name
+  every attempt it could not judge.
+- An id from a URL is checked by `isUuid` (`lib/uuid.ts`) inside the query that takes it, so a bad
+  one is a 404 wherever it is used.
+
 ## Unsent attempts
 
 The room shows a Check's result from the browser's own checker, before the server has the attempt.
@@ -345,7 +362,10 @@ refused). Only `active` teachers get a login link, and `getCurrentTeacher` treat
 as logged out, so disabling takes effect on the teacher's next request, not when their 30-day
 cookie runs out. `request-link` and `signup` both answer identically whatever the address's state,
 so neither can be used to find out who has an account; `signup` is rate-limited, since each new
-address writes a row. Addresses are stored trimmed and lowercase (`lib/auth/email.ts`).
+address writes a row. `request-link` is limited twice, since each request may send an email: 30 per
+15 minutes from one network address, and 5 emails per teacher in the same time, counted in
+`teacher_login_tokens` so it holds across instances. A teacher over the limit gets the usual
+answer. Both limits apply only where emails are really sent, so CI can log in as often as it needs. Addresses are stored trimmed and lowercase (`lib/auth/email.ts`).
 
 **The superuser** manages that, at `/admin`. It is deliberately not a teacher row and not a magic
 link: a login and a scrypt password hash in the environment (`SUPERUSER_LOGIN`,
@@ -943,7 +963,7 @@ authenticated call instead, the same way the student flow's own `/api/attempts` 
 does — that always matches the page's real current origin.
 
 **`/api/progress`'s rate limiter is in-memory, so it only limits per warm serverless
-instance, not globally.** `lib/practice/rate-limit.ts`'s `createFixedWindowLimiter` keeps its
+instance, not globally.** `lib/http/rate-limit.ts`'s `createFixedWindowLimiter` keeps its
 counters in a `Map` at module scope — correct within one instance, but Vercel can and does run
 several instances of the same function concurrently, each with its own counters, so the
 effective limit on guessing a progress code is `maxAttempts × (instances currently warm)`, not

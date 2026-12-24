@@ -8,7 +8,7 @@ export function normalizeEmail(raw: string): string {
   return raw.trim().toLowerCase();
 }
 
-/** Enough to catch a typo, not an RFC 5322 parser: something@something.tld, no spaces, a sane length. */
+/** Enough to catch a typo, not an RFC 5322 parser: something@something.tld, no spaces or control characters, a sane length. */
 export function isPlausibleEmail(email: string): boolean {
-  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  return email.length <= 254 && /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+\.[^\s@\p{Cc}]+$/u.test(email);
 }

@@ -32,7 +32,7 @@ import { closeSession, getSessionForTeacher, saveSessionRoutes, setSessionDueAt,
 import { getPublishedTask, getPublishedTaskById } from '@/lib/db/tasks';
 import { listTopics } from '@/lib/db/topics';
 import { findNonGradedTasks } from '@/lib/lessons/graded-warnings';
-import { isUuid } from '@/lib/lessons/authoring';
+import { isUuid } from '@/lib/uuid';
 import type { JsonSchema, McpServerInfo, McpTool, ObjectSchema, ToolOutcome } from '@/lib/mcp/protocol';
 import { parseCreateSessionRequest } from '@/lib/session/create-request';
 import { ROUTE_KEYS, type RouteKey, type StudentRoutes } from '@/lib/session/routes';

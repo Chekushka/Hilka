@@ -17,6 +17,7 @@ import { isFileDelivery } from '@/lib/task/prerequisite';
 import { normalizeTags, type TaskTag } from '@/lib/task/tags';
 import type { TaskType } from '@/lib/task/types';
 import { getClassWithRosterForTeacher } from './classes';
+import { isUuid } from '@/lib/uuid';
 import { getDb, type Executor } from './client';
 import { classes, sessions, tasks, topics } from './schema';
 
@@ -150,13 +151,14 @@ export async function lastRoutesForClass(
 
 /** Narrows a teacher-submitted task id list down to ones that are actually published, in the order given. */
 export async function filterToPublishedTaskIds(candidateIds: string[]): Promise<string[]> {
-  if (candidateIds.length === 0) return [];
+  const ids = candidateIds.filter(isUuid);
+  if (ids.length === 0) return [];
   const rows = await getDb()
     .select({ id: tasks.id })
     .from(tasks)
-    .where(and(inArray(tasks.id, candidateIds), eq(tasks.status, 'published')));
+    .where(and(inArray(tasks.id, ids), eq(tasks.status, 'published')));
   const published = new Set(rows.map((row) => row.id));
-  return candidateIds.filter((id) => published.has(id));
+  return ids.filter((id) => published.has(id));
 }
 
 /** Each task's type, for pools by type (lib/session/type-pools.ts). */

@@ -6,16 +6,21 @@
  * until the window passes; a successful login costs nothing.
  */
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http/body';
+import { clientKey } from '@/lib/http/client-key';
 import { ADMIN_COOKIE_MAX_AGE_S, ADMIN_COOKIE_NAME, createAdminCookieValue } from '@/lib/auth/admin-cookie';
-import { clientKey, superuserLoginLimiter } from '@/lib/auth/auth-rate-limit';
+import { superuserLoginLimiter } from '@/lib/auth/auth-rate-limit';
 import { checkSuperuserCredentials, describeMissing, superuserReadiness } from '@/lib/auth/superuser';
+
+const MAX_BODY_BYTES = 4 * 1024;
 
 export async function POST(request: Request) {
   const key = clientKey(request);
   if (superuserLoginLimiter.isBlocked(key)) {
     return NextResponse.json({ error: 'rate_limited' }, { status: 429 });
   }
-  const body: unknown = await request.json().catch(() => null);
+  const read = await readJson(request, MAX_BODY_BYTES);
+  const body = read.ok ? read.value : null;
   const { login, password } = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
   if (typeof login !== 'string' || typeof password !== 'string') {
     return NextResponse.json({ error: 'invalid_body' }, { status: 400 });
