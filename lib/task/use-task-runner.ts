@@ -102,6 +102,8 @@ export function useTaskRunner(task: RunnableTask) {
     target: [],
     pendingInput: null
   });
+  // Counts the student's retries of a failed engine: each starts the effect below over.
+  const [engineTry, setEngineTry] = useState(0);
 
   useEffect(() => {
     const runner = createRunner();
@@ -136,7 +138,13 @@ export function useTaskRunner(task: RunnableTask) {
       runner.dispose();
       runnerRef.current = null;
     };
-  }, [task.reference.code, task.cases, task.grid]);
+  }, [task.reference.code, task.cases, task.grid, engineTry]);
+
+  /** Loads the engine again, after it failed or while it takes too long. */
+  const retryEngine = useCallback(() => {
+    setState((previous) => ({ ...previous, engine: 'loading' }));
+    setEngineTry((n) => n + 1);
+  }, []);
 
   /**
    * Check: one headless run per case (docs/TASK_SCHEMA.md, "Run cases"), a
@@ -209,7 +217,8 @@ export function useTaskRunner(task: RunnableTask) {
 
   const execute = useCallback(
     async (code: string, judge: boolean) => {
-      if (!runnerRef.current) return;
+      const runner = runnerRef.current;
+      if (!runner) return;
       inputResolveRef.current = null;
       setState((previous) => ({
         ...previous,
@@ -220,10 +229,21 @@ export function useTaskRunner(task: RunnableTask) {
         // result on screen until its own single result replaces it below.
         result: judge ? previous.result : EMPTY_RESULT
       }));
-      if (judge) {
-        await runChecks(code);
-      } else {
-        await runInteractive(code);
+      try {
+        await (judge ? runChecks(code) : runInteractive(code));
+      } catch {
+        // Not the program's fault: the engine died under it. Nothing is judged and no attempt is used.
+        // A runner replaced meanwhile (another task, a retry) has its own state already.
+        if (runnerRef.current !== runner) return;
+        inputResolveRef.current = null;
+        setState((previous) => ({
+          ...previous,
+          engine: 'failed',
+          busy: false,
+          pendingInput: null,
+          result: null,
+          report: null
+        }));
       }
     },
     [runChecks, runInteractive]
@@ -252,5 +272,5 @@ export function useTaskRunner(task: RunnableTask) {
     return runner.parse(code);
   }, []);
 
-  return { ...state, run, check, submitInput, parse };
+  return { ...state, run, check, submitInput, parse, retryEngine };
 }

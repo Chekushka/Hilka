@@ -55,7 +55,7 @@ export function FillTaskView({ task, onSubmitAttempt, hintsEnabled = true, next,
   const values = bank ? placementValues(placement, bank) : typed;
   const world = gridWorldOf(task);
   const runnable = useMemo(() => ({ ...task, grid: world }), [task, world]);
-  const { engine, busy, result, report, target, pendingInput, run, check, submitInput } = useTaskRunner(runnable);
+  const { engine, busy, result, report, target, pendingInput, run, check, submitInput, retryEngine } = useTaskRunner(runnable);
 
   const hintsUsedRef = useRef(0);
   const openedAtRef = useRef(0);
@@ -85,8 +85,8 @@ export function FillTaskView({ task, onSubmitAttempt, hintsEnabled = true, next,
   const parts = useMemo(() => parseFillTemplate(task.payload.template), [task.payload.template]);
   const code = substituteFillTemplate(task.payload.template, values);
 
-  const loading = engine === 'loading';
-  const disabled = loading || busy;
+  const notReady = engine !== 'ready';
+  const disabled = notReady || busy;
 
   const retry = () => {
     lastCheckedCodeRef.current = code;
@@ -123,7 +123,7 @@ export function FillTaskView({ task, onSubmitAttempt, hintsEnabled = true, next,
           {showsOutput ? (
             <OutputPanel stdout={result?.stdout ?? ''} pendingInput={pendingInput} onSubmitInput={submitInput} />
           ) : (
-            !result && <RunDockIdle engine={engine} />
+            !result && <RunDockIdle engine={engine} onRetry={retryEngine} />
           )}
           {world && result && !result.error && !result.timedOut && !report?.passed && (
             <GridRunNote run={result.grid} />

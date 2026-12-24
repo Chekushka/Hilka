@@ -13,6 +13,7 @@ import { useEffect, useState } from 'react';
 import { useSchoolComputer } from '@/lib/device/school-client';
 import { t } from '@/lib/i18n';
 import { formatProgressCode } from '@/lib/practice/code';
+import { discardUnsentAttempts, hasUnsentAttempts } from '@/lib/session/use-attempt-outbox';
 import {
   clearLocalPractice,
   dropIfIdleAndNotify,
@@ -34,7 +35,7 @@ export function SchoolComputerBar() {
   const [progress] = useLocalProgress();
   const code = useLocalProgressCode();
   const status = useSaveStatus();
-  const [finishing, setFinishing] = useState<'no' | 'saving' | 'confirm'>('no');
+  const [finishing, setFinishing] = useState<'no' | 'saving' | 'confirm' | 'unsent'>('no');
 
   useEffect(() => {
     if (!school) return;
@@ -68,11 +69,17 @@ export function SchoolComputerBar() {
 
   function finish() {
     clearLocalPractice();
+    discardUnsentAttempts();
     setFinishing('no');
     router.push('/');
   }
 
-  async function startFinishing() {
+  async function startFinishing(evenUnsent = false) {
+    // Finishing forgets the student, and with them any answer the server does not have yet.
+    if (!evenUnsent && hasUnsentAttempts()) {
+      setFinishing('unsent');
+      return;
+    }
     if (!hasProgress && !code) {
       finish();
       return;
@@ -119,6 +126,24 @@ export function SchoolComputerBar() {
         )}
         {finishing === 'saving' && <span className="text-ink-muted">{t('school.saving')}</span>}
       </div>
+
+      {finishing === 'unsent' && (
+        <div className="mx-auto mt-2 flex max-w-6xl flex-col gap-2 rounded-lg border border-accent bg-surface p-3" role="alertdialog" aria-label={t('school.finish')}>
+          <p className="text-attention">{t('school.finishUnsent')}</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => setFinishing('no')} className="rounded-lg bg-accent px-3 py-1.5 font-semibold text-surface">
+              {t('school.back')}
+            </button>
+            <button
+              type="button"
+              onClick={() => void startFinishing(true)}
+              className="rounded-lg border border-line px-3 py-1.5"
+            >
+              {t('school.finishAnyway')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {finishing === 'confirm' && (
         <div className="mx-auto mt-2 flex max-w-6xl flex-col gap-2 rounded-lg border border-accent bg-surface p-3" role="alertdialog" aria-label={t('school.finish')}>

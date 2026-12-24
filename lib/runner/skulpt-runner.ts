@@ -21,18 +21,41 @@ export class SkulptRunner implements PythonRunner {
   private nextId = 1;
   private ready: Promise<void> | null = null;
   private markReady: (() => void) | null = null;
+  private markFailed: ((error: Error) => void) | null = null;
 
   private ensureWorker(): Worker {
     if (this.worker) {
       return this.worker;
     }
-    this.ready = new Promise<void>((resolve) => {
+    this.ready = new Promise<void>((resolve, reject) => {
       this.markReady = resolve;
+      this.markFailed = reject;
     });
+    // Whoever waits on it still sees the failure; this only keeps one nobody waits on from being reported as unhandled.
+    this.ready.catch(() => undefined);
     const worker = new Worker(new URL('./worker.ts', import.meta.url));
-    worker.onmessage = (event: MessageEvent<FromWorker>) => this.receive(event.data);
+    worker.onmessage = (event: MessageEvent<FromWorker>) => {
+      // A terminated worker's last message can still be on its way.
+      if (this.worker === worker) this.receive(event.data);
+    };
+    worker.onerror = (event) => {
+      if (this.worker === worker) this.fail(new Error(event.message || 'The Python worker failed to load'));
+    };
     this.worker = worker;
     return worker;
+  }
+
+  /**
+   * The worker is gone: its script or Skulpt did not load, or it crashed.
+   * Everything waiting on it is told, and the next call starts a new one.
+   */
+  private fail(error: Error): void {
+    const pending = this.pending;
+    const markFailed = this.markFailed;
+    this.pending = null;
+    this.dispose();
+    markFailed?.(error);
+    pending?.reject(error);
   }
 
   warmUp(): Promise<void> {
@@ -44,6 +67,11 @@ export class SkulptRunner implements PythonRunner {
     if (message.type === 'ready') {
       this.markReady?.();
       this.markReady = null;
+      this.markFailed = null;
+      return;
+    }
+    if (message.type === 'crashed') {
+      this.fail(new Error(message.message));
       return;
     }
     if (message.type === 'parsed') {
@@ -154,5 +182,6 @@ export class SkulptRunner implements PythonRunner {
     this.worker = null;
     this.ready = null;
     this.markReady = null;
+    this.markFailed = null;
   }
 }

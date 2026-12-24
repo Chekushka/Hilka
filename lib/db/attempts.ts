@@ -157,6 +157,28 @@ export async function listFileSubmissionsForSession(sessionId: string): Promise<
   });
 }
 
+/**
+ * Whether this very attempt is already stored — the browser sends one again
+ * when the first answer never reached it (lib/session/outbox.ts). An id that
+ * belongs to someone else's attempt does not count.
+ */
+export async function isAttemptStored(input: AttemptInput, db: Executor = getDb()): Promise<boolean> {
+  if (input.id === undefined) return false;
+  const [row] = await db
+    .select({ id: attempts.id })
+    .from(attempts)
+    .where(
+      and(
+        eq(attempts.id, input.id),
+        eq(attempts.sessionId, input.sessionId),
+        eq(attempts.studentId, input.studentId),
+        eq(attempts.taskId, input.taskId)
+      )
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
 /** What the route adds to an attempt beyond the body: derived server-side, never taken from the client as is. */
 export interface AttemptExtras {
   /** File-delivery tasks only. */
@@ -185,6 +207,8 @@ export async function recordAttempt(
   const [row] = await db
     .insert(attempts)
     .values({
+      // Undefined leaves it to the column's default.
+      id: input.id,
       sessionId: input.sessionId,
       studentId: student.id,
       studentName: student.name,

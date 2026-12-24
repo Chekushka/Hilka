@@ -9,7 +9,9 @@
  * depends on it, and a graded lesson's lock no longer resets on a reload.
  * Every Check is appended to that list as it is posted, and the rules in
  * lib/homework/rules.ts derive everything shown from it; the server applies
- * the same rules and refuses what they do not allow.
+ * the same rules and refuses what they do not allow. Posting goes through an
+ * outbox that keeps an attempt until the server has answered for it
+ * (lib/session/outbox.ts); SaveStatus tells the student when one is stuck.
  *
  * The student is kept by roster id (lib/classes/roster.ts), so a rename by the
  * teacher mid-session changes nothing here.
@@ -38,6 +40,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { RaceCard } from '@/components/game/RaceCard';
 import { GradingRules } from '@/components/session/GradingRules';
+import { SaveStatus } from '@/components/session/SaveStatus';
 import { CheckGateProvider, ConfirmCheckDialog } from '@/components/task/CheckGate';
 import { NextTaskButton, type NextTaskAction } from '@/components/task/NextTaskButton';
 import { PrerequisiteNote } from '@/components/task/PrerequisiteNote';
@@ -51,9 +54,12 @@ import { t } from '@/lib/i18n';
 import { findStudent, seedKeyOf } from '@/lib/classes/roster';
 import { assignTasks } from '@/lib/seed';
 import { nextOpenTaskId } from '@/lib/session/next-task';
+import { withUnsent } from '@/lib/session/own-attempts';
 import { sessionProgress, type SessionProgress } from '@/lib/session/progress';
+import { newAttemptId, outboxFor, useOutboxState } from '@/lib/session/use-attempt-outbox';
 import { sessionDraftScope } from '@/lib/task/draft';
 import { filePrerequisite } from '@/lib/task/prerequisite';
+import type { OutboxEntry } from '@/lib/session/outbox';
 import type { JoinedSession, JoinedSessionTask, OwnAttempt, OwnSessionState } from '@/lib/session/types';
 import type { Task } from '@/lib/task/types';
 
@@ -88,6 +94,14 @@ function useStoredStudent(code: string): string | null {
     () => null
   );
 }
+
+/** A task request with no answer by then has failed, and the student is offered another try. */
+const TASK_LOAD_TIMEOUT_MS = 20_000;
+/** How soon the student's own attempts are asked for again after the server could not be reached. */
+const OWN_STATE_RETRY_MS = 5_000;
+
+/** Why a task did not open: the server said it is not there, or never properly answered. */
+type TaskLoadFailure = { taskId: string; reason: 'gone' | 'connection' };
 
 /**
  * The countdown's anchor: the moment this student started the session, kept
@@ -184,6 +198,23 @@ function StatusMark({
   }
 }
 
+/** In place of a task that did not open: what happened, and a way to try again. */
+function LoadFailure({ reason, onRetry }: { reason: TaskLoadFailure['reason']; onRetry: () => void }) {
+  return (
+    <section role="alert" className="mt-4 rounded-lg border-l-4 border-failure bg-surface p-4" data-testid="task-load-failed">
+      <h1 className="text-xl font-semibold text-failure">{t(`session.taskLoad.${reason}Title`)}</h1>
+      <p className="mt-2 text-ink">{t(`session.taskLoad.${reason}Note`)}</p>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="mt-4 rounded-xl bg-accent px-5 py-2.5 text-base font-bold text-surface"
+      >
+        {t('session.taskLoad.retry')}
+      </button>
+    </section>
+  );
+}
+
 /** How far through the session the student is: a bar in growth, the count in words, and the Checks left. */
 function SessionProgressBar({ progress }: { progress: SessionProgress }) {
   const { passed, total } = progress.main;
@@ -220,11 +251,14 @@ function ResultsSummary({
   progress,
   homework,
   graded,
+  unsent,
   timeUp = false
 }: {
   progress: SessionProgress;
   homework: boolean;
   graded: boolean;
+  /** Some of it has not reached the server, so the teacher cannot see it yet. */
+  unsent: boolean;
   timeUp?: boolean;
 }) {
   const { main, improvement } = progress;
@@ -275,13 +309,22 @@ function ResultsSummary({
           </p>
         ))}
       <p className="mt-2 text-sm text-ink-muted">
-        {graded ? t('session.resultsTeacherSees') : t('session.resultsPractice')}
+        {unsent ? t('session.resultsUnsent') : graded ? t('session.resultsTeacherSees') : t('session.resultsPractice')}
       </p>
     </section>
   );
 }
 
-export function SessionRoom({ code, session, initialTaskId = null }: SessionRoomProps) {
+export function SessionRoom(props: SessionRoomProps) {
+  return (
+    <>
+      <SaveStatus code={props.code} />
+      <Room {...props} />
+    </>
+  );
+}
+
+function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
   const storedRef = useStoredStudent(code);
   const [pickedId, setPickedId] = useState<string | null>(null);
   // A stored student no longer on the roster (removed since) goes back to the name screen.
@@ -294,12 +337,15 @@ export function SessionRoom({ code, session, initialTaskId = null }: SessionRoom
   // before opens on the "counted" screen instead.
   const [openedAs, setOpenedAs] = useState<TaskState['status'] | null>(null);
   const [taskCache, setTaskCache] = useState<Record<string, Task>>({});
-  const [taskLoadFailed, setTaskLoadFailed] = useState<string | null>(null);
-  const fetchedRef = useRef<Set<string>>(new Set());
+  const [taskLoadFailed, setTaskLoadFailed] = useState<TaskLoadFailure | null>(null);
+  /** Tasks being fetched now. One left before it arrived still lands in the cache. */
+  const loadingTasksRef = useRef<Set<string>>(new Set());
   const [own, setOwn] = useState<OwnSessionState | null>(null);
   // Attempts the server has answered for: the race card re-reads its board on
   // these, not on the room's own list, which moves before the attempt is stored.
   const [storedAttempts, setStoredAttempts] = useState(0);
+  const outbox = useOutboxState(code);
+  const unsent = outbox.pending.length > 0 || outbox.rejected.length > 0;
   // The Check waiting on the student's yes in the confirm question (components/task/CheckGate.tsx).
   const [pendingCheck, setPendingCheck] = useState<(() => void) | null>(null);
   const graded = session.mode === 'graded';
@@ -360,42 +406,89 @@ export function SessionRoom({ code, session, initialTaskId = null }: SessionRoom
   const timeUp = remainingS === 0;
 
   const loadOwnState = useCallback(
-    (id: string) => {
-      fetch(`/api/sessions/${code}/me?student=${encodeURIComponent(id)}`)
-        .then((response) => (response.ok ? (response.json() as Promise<OwnSessionState>) : Promise.reject()))
-        .then(setOwn)
+    async (id: string): Promise<boolean> => {
+      // Unsent as of now: one stored while this request is under way may be missing from its answer.
+      const unsentOf = () => outboxFor(code).getState().pending.filter(({ attempt }) => attempt.studentId === id);
+      const before = unsentOf();
+      try {
+        const response = await fetch(`/api/sessions/${code}/me?student=${encodeURIComponent(id)}`);
+        if (!response.ok) throw new Error('own state');
+        const state = (await response.json()) as OwnSessionState;
+        setOwn({ ...state, attempts: withUnsent(state.attempts, [...before, ...unsentOf()]) });
+        return true;
+      } catch {
         // Unreachable server: the student can still work; the server keeps the count either way.
-        .catch(() =>
-          setOwn((previous) => previous ?? { attempts: [], usedElsewhere: false, routeTasks: [], routeTasksFirst: false })
+        setOwn(
+          (previous) =>
+            previous ?? {
+              attempts: withUnsent([], unsentOf()),
+              usedElsewhere: false,
+              routeTasks: [],
+              routeTasksFirst: false
+            }
         );
+        return false;
+      }
     },
     [code]
   );
 
+  // Asked for until it is answered: without it a finished task looks new, and route tasks are missing.
   useEffect(() => {
-    if (studentId) loadOwnState(studentId);
+    if (!studentId) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async () => {
+      const loaded = await loadOwnState(studentId);
+      if (!loaded && !stopped) timer = setTimeout(load, OWN_STATE_RETRY_MS);
+    };
+    void load();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, [studentId, loadOwnState]);
 
-  useEffect(() => {
-    if (!selectedTaskId || !studentId || fetchedRef.current.has(selectedTaskId)) return;
-    fetchedRef.current.add(selectedTaskId);
-    let cancelled = false;
-    // `student` lets a parameterized task (docs/TASK_SCHEMA.md) resolve to
-    // this student's own variant server-side; a task with no params ignores it.
-    fetch(`/api/sessions/${code}/tasks/${selectedTaskId}?student=${encodeURIComponent(studentId)}`)
-      .then((response) => (response.ok ? (response.json() as Promise<Task>) : Promise.reject()))
-      .then((task) => {
-        if (!cancelled) setTaskCache((previous) => ({ ...previous, [selectedTaskId]: task }));
-      })
-      .catch(() => {
-        if (!cancelled) setTaskLoadFailed(selectedTaskId);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [code, selectedTaskId, studentId]);
+  useEffect(
+    () =>
+      outboxFor(code).onSettled(({ attempt }, outcome) => {
+        // Refused: the room counted a Check the server does not, so it re-reads what counts.
+        if (outcome === 'refused') void loadOwnState(attempt.studentId);
+        setStoredAttempts((n) => n + 1);
+      }),
+    [code, loadOwnState]
+  );
 
   const selectedTask = selectedTaskId ? (taskCache[selectedTaskId] ?? null) : null;
+  const selectedLoadFailure = taskLoadFailed?.taskId === selectedTaskId ? taskLoadFailed : null;
+  const taskToLoad = selectedTask || selectedLoadFailure ? null : selectedTaskId;
+
+  useEffect(() => {
+    const loading = loadingTasksRef.current;
+    if (!taskToLoad || !studentId || loading.has(taskToLoad)) return;
+    loading.add(taskToLoad);
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), TASK_LOAD_TIMEOUT_MS);
+    // `student` lets a parameterized task (docs/TASK_SCHEMA.md) resolve to
+    // this student's own variant server-side; a task with no params ignores it.
+    // Never cancelled when the student goes back to the list: on a slow
+    // connection the task is then ready when they open it again.
+    fetch(`/api/sessions/${code}/tasks/${taskToLoad}?student=${encodeURIComponent(studentId)}`, { signal: abort.signal })
+      .then(async (response) => {
+        if (response.status === 404) {
+          setTaskLoadFailed({ taskId: taskToLoad, reason: 'gone' });
+          return;
+        }
+        if (!response.ok) throw new Error('task');
+        const task = (await response.json()) as Task;
+        setTaskCache((previous) => ({ ...previous, [taskToLoad]: task }));
+      })
+      .catch(() => setTaskLoadFailed({ taskId: taskToLoad, reason: 'connection' }))
+      .finally(() => {
+        clearTimeout(timer);
+        loading.delete(taskToLoad);
+      });
+  }, [code, taskToLoad, studentId]);
 
   // A link to one task opens it once, as soon as it is known to be this student's —
   // set while rendering, React's way of acting on what the last render could not know yet.
@@ -428,6 +521,8 @@ export function SessionRoom({ code, session, initialTaskId = null }: SessionRoom
 
   function openTask(taskId: string | null) {
     setPendingCheck(null);
+    // Opening a task again is another try at loading it.
+    setTaskLoadFailed(null);
     setSelectedTaskId(taskId);
     setOpenedAs(taskId ? stateOf(taskId).status : null);
     window.scrollTo(0, 0);
@@ -435,28 +530,9 @@ export function SessionRoom({ code, session, initialTaskId = null }: SessionRoom
 
   function submitAttempt(taskId: string, taskVersion: number, outcome: AttemptOutcome) {
     if (!studentId) return;
-    // Appended at once, so the room moves with the Check; the server's answer
-    // only matters when it refuses, and then the room re-reads what counts.
-    setOwn((previous) => ({
-      usedElsewhere: previous?.usedElsewhere ?? false,
-      routeTasks: previous?.routeTasks ?? [],
-      routeTasksFirst: previous?.routeTasksFirst ?? false,
-      attempts: [
-        ...(previous?.attempts ?? []),
-        {
-          taskId,
-          passed: outcome.passed,
-          score: outcome.score ?? null,
-          hintsUsed: outcome.hintsUsed,
-          createdAt: new Date().toISOString()
-        }
-      ]
-    }));
-    // Best-effort: a lost attempt does not block the student from moving on.
-    fetch('/api/attempts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const entry: OutboxEntry = {
+      attempt: {
+        id: newAttemptId(),
         sessionId: session.id,
         studentId,
         taskId,
@@ -467,13 +543,18 @@ export function SessionRoom({ code, session, initialTaskId = null }: SessionRoom
         hintsUsed: outcome.hintsUsed,
         durationMs: outcome.durationMs,
         ...(outcome.activity ? { activity: outcome.activity } : {})
-      })
-    })
-      .then((response) => {
-        if (response.status === 409) loadOwnState(studentId);
-        setStoredAttempts((n) => n + 1);
-      })
-      .catch(() => undefined);
+      },
+      createdAt: new Date().toISOString()
+    };
+    // Appended at once, so the room moves with the Check; the server's answer
+    // only matters when it refuses, and then the room re-reads what counts.
+    setOwn((previous) => ({
+      usedElsewhere: previous?.usedElsewhere ?? false,
+      routeTasks: previous?.routeTasks ?? [],
+      routeTasksFirst: previous?.routeTasksFirst ?? false,
+      attempts: withUnsent(previous?.attempts ?? [], [entry])
+    }));
+    outboxFor(code).add(entry);
   }
 
   const lateNow = session.dueAt ? lateCredit(nowMs, Date.parse(session.dueAt)) : 1;
@@ -545,7 +626,7 @@ export function SessionRoom({ code, session, initialTaskId = null }: SessionRoom
         </section>
         {own && (
           <div className="mt-4">
-            <ResultsSummary progress={progress} homework={homework} graded={graded} timeUp />
+            <ResultsSummary progress={progress} homework={homework} graded={graded} unsent={unsent} timeUp />
           </div>
         )}
       </main>
@@ -654,10 +735,13 @@ export function SessionRoom({ code, session, initialTaskId = null }: SessionRoom
               )}
               {(lockedPassed || homework) && <NextTaskButton action={next} />}
             </section>
+          ) : selectedLoadFailure ? (
+            <LoadFailure
+              reason={selectedLoadFailure.reason}
+              onRetry={() => setTaskLoadFailed(null)}
+            />
           ) : (
-            <p className="mt-4 text-sm text-ink-muted">
-              {taskLoadFailed === selectedTaskId ? t('session.closedNote') : t('session.loadingTask')}
-            </p>
+            <p className="mt-4 text-sm text-ink-muted">{t('session.loadingTask')}</p>
           )}
         </main>
       );
@@ -845,7 +929,7 @@ export function SessionRoom({ code, session, initialTaskId = null }: SessionRoom
         <h1 className="text-xl font-semibold text-ink">{t('session.taskListTitle')}</h1>
         {timerBadge}
       </div>
-      {progress.complete && <ResultsSummary progress={progress} homework={homework} graded={graded} />}
+      {progress.complete && <ResultsSummary progress={progress} homework={homework} graded={graded} unsent={unsent} />}
       <GradingRules
         defaultOpen={attempts.length === 0}
         input={{

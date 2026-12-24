@@ -85,7 +85,7 @@ export function RecheckPanel({ sessionId }: { sessionId: string }) {
                 {phase.failing.map((item) => (
                   <li key={item.attemptId}>
                     <a
-                      href={`/dashboard/sessions/${sessionId}/students/${encodeURIComponent(item.studentName)}#attempt-${item.attemptId}`}
+                      href={`/dashboard/sessions/${sessionId}/students/${encodeURIComponent(item.studentId)}#attempt-${item.attemptId}`}
                       className="hover:text-accent"
                     >
                       {t('dashboard.recheckFailingItem', {

@@ -53,7 +53,7 @@ export function CodeTaskView({
   const hydrated = useHydrated();
   const world = gridWorldOf(task);
   const runnable = useMemo(() => ({ ...task, grid: world }), [task, world]);
-  const { engine, busy, result, report, target, pendingInput, run, check, submitInput, parse } = useTaskRunner(runnable);
+  const { engine, busy, result, report, target, pendingInput, run, check, submitInput, parse, retryEngine } = useTaskRunner(runnable);
 
   const hintsUsedRef = useRef(0);
   const openedAtRef = useRef(0);
@@ -84,8 +84,8 @@ export function CodeTaskView({
     });
   }, [report]);
 
-  const loading = engine === 'loading';
-  const disabled = loading || busy || (fileSpec !== undefined && code.length === 0);
+  const notReady = engine !== 'ready';
+  const disabled = notReady || busy || (fileSpec !== undefined && code.length === 0);
 
   const retry = () => {
     lastCheckedCodeRef.current = code;
@@ -120,10 +120,10 @@ export function CodeTaskView({
           }
           next={report?.passed ? next : undefined}
         >
-          {showsOutput && !loading ? (
+          {showsOutput && !notReady ? (
             <OutputPanel stdout={result?.stdout ?? ''} pendingInput={pendingInput} onSubmitInput={submitInput} />
           ) : (
-            !result && <RunDockIdle engine={engine} />
+            !result && <RunDockIdle engine={engine} onRetry={retryEngine} />
           )}
           {world && result && !result.error && !result.timedOut && !report?.passed && (
             <GridRunNote run={result.grid} />
@@ -143,7 +143,7 @@ export function CodeTaskView({
               starterCode={task.payload.starter}
               onAccepted={setCode}
               parse={parse}
-              disabled={loading || busy}
+              disabled={notReady || busy}
             />
           )
         }

@@ -136,9 +136,11 @@ export interface PythonRunner {
    * Starts the engine and resolves when it can accept a run. Loading Skulpt
    * takes a couple of seconds on a classroom machine, and the workspace has to
    * show that rather than leave a dead button — a blank panel is what makes a
-   * student press F5.
+   * student press F5. Rejects when the engine did not load (no connection);
+   * calling it again starts over.
    */
   warmUp(): Promise<void>;
+  /** Rejects only when the engine itself is gone — a program's own error is a result, never a rejection. */
   run(code: string, options: RunOptions): Promise<RunResult>;
   /**
    * Parses without running anything — file delivery's upload linter reads

@@ -19,7 +19,7 @@
  */
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useGatedCheck } from './CheckGate';
-import { EngineLoading } from './EngineLoading';
+import { EngineFailed, EngineLoading } from './EngineLoading';
 import { NextTaskButton, type NextTaskAction } from './NextTaskButton';
 import { StepBadge } from './StepBadge';
 import { t } from '@/lib/i18n';
@@ -205,7 +205,14 @@ export function CheckAction({
   );
 }
 
-/** The dock's content before the first run: the engine's wait, or where output will appear. */
-export function RunDockIdle({ engine }: { engine: EngineState }) {
-  return engine === 'loading' ? <EngineLoading /> : <DockIdle>{t('workspace.outputEmpty')}</DockIdle>;
+/** The dock's content before the first run: the engine's wait, its failure, or where output will appear. */
+export function RunDockIdle({ engine, onRetry }: { engine: EngineState; onRetry: () => void }) {
+  switch (engine) {
+    case 'loading':
+      return <EngineLoading onRetry={onRetry} />;
+    case 'failed':
+      return <EngineFailed onRetry={onRetry} />;
+    case 'ready':
+      return <DockIdle>{t('workspace.outputEmpty')}</DockIdle>;
+  }
 }

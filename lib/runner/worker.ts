@@ -28,7 +28,14 @@ const scope = self as unknown as {
   __exprRecorder__: ReturnType<typeof createExprRecorder>;
 };
 
-scope.importScripts('/runner/skulpt.min.js', '/runner/skulpt-stdlib.js');
+try {
+  scope.importScripts('/runner/skulpt.min.js', '/runner/skulpt-stdlib.js');
+} catch (error) {
+  // Said out loud: the bundler evaluates this module inside a promise, so the
+  // page's `worker.onerror` never hears of an exception thrown here.
+  post({ type: 'crashed', message: String(error) });
+  throw error;
+}
 
 let recorder = createRecorder();
 scope.__turtle__ = recorder;
@@ -190,7 +197,7 @@ async function handleRun(request: Extract<ToWorker, { type: 'run' }>): Promise<v
 self.onmessage = (event: MessageEvent<ToWorker>) => {
   const message = event.data;
   if (message.type === 'run') {
-    void handleRun(message);
+    handleRun(message).catch((error: unknown) => post({ type: 'crashed', message: String(error) }));
   } else if (message.type === 'parse') {
     // Synchronous and side-effect free, so it can answer between a run's
     // suspensions without disturbing the run.

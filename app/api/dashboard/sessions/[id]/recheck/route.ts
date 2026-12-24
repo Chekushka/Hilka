@@ -43,6 +43,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         : current;
     return {
       attemptId: answer.id,
+      studentId: answer.studentId,
       studentName: answer.studentName,
       taskTitle: answer.taskTitle,
       createdAt: answer.createdAt,

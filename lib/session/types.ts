@@ -55,6 +55,7 @@ export interface JoinedSession {
 
 /** One of the student's own attempts, as the room reads them back (`GET /api/sessions/[code]/me`). */
 export interface OwnAttempt {
+  id: string;
   taskId: string;
   passed: boolean;
   score: number | null;
@@ -79,6 +80,12 @@ export interface OwnSessionState {
 
 /** What the workspace reports once a Check completes, for the attempts table. */
 export interface AttemptInput {
+  /**
+   * A uuid minted by the browser, the stored row's id: sending the same attempt
+   * again stores it once (lib/session/outbox.ts). Absent from a page loaded
+   * before it existed; the database mints one then.
+   */
+  id?: string;
   sessionId: string;
   /** The roster entry's id (lib/classes/roster.ts). */
   studentId: string;
