@@ -20,6 +20,12 @@ async function loginAsTeacher(page: Page) {
   await page.goto(href);
 }
 
+/**
+ * Opens a path on the origin the login landed on: its cookie is scoped there,
+ * not to the config's base address (AI_CONTEXT.md, Gotchas).
+ */
+const open = (page: Page, path: string) => page.goto(new URL(path, page.url()).toString());
+
 /** One request from the page itself, so it carries the page's cookies. */
 async function call(page: Page, method: string, path: string, body?: unknown) {
   return page.evaluate(
@@ -39,7 +45,7 @@ test('a forged attempt cannot hide from the re-check, and one it cannot check is
     students: [{ name: 'Олена' }, { name: 'Ігор' }]
   });
   const task = async (title: string) => {
-    await page.goto('/s/DEMO01');
+    await open(page, '/s/DEMO01');
     await page.getByRole('button', { name: 'Олена' }).click();
     const row = page.locator('button[data-task-id]', { has: page.getByText(title, { exact: true }) });
     const id = await row.getAttribute('data-task-id');
@@ -57,7 +63,7 @@ test('a forged attempt cannot hide from the re-check, and one it cannot check is
   });
   expect(session.status).toBe(201);
 
-  await page.goto(`/s/${session.body.code}`);
+  await open(page, `/s/${session.body.code}`);
   const roster: Record<string, string> = {};
   for (const name of ['Олена', 'Ігор']) {
     await page.getByRole('button', { name }).click();
@@ -72,7 +78,7 @@ test('a forged attempt cannot hide from the re-check, and one it cannot check is
   const empty = { ...forged, studentId: roster['Ігор'], taskId: squareId, taskVersion: 1, submittedAnswer: {} };
   expect((await call(page, 'POST', '/api/attempts', empty)).status).toBe(201);
 
-  await page.goto(`/dashboard/sessions/${session.body.id}`);
+  await open(page, `/dashboard/sessions/${session.body.id}`);
   await page.getByRole('button', { name: 'Перевірити ще раз' }).click();
   const result = page.getByTestId('recheck-result');
   await expect(result).toContainText('Не проходять перевірку: 1 з 1', { timeout: 30_000 });
@@ -121,7 +127,7 @@ test('a refused login link says so instead of claiming it was sent', async ({ pa
 test('an id that names nothing is not found, and a taken slug is said to be taken', async ({ page }) => {
   await loginAsTeacher(page);
   for (const path of ['/dashboard/sessions/abc', '/dashboard/sessions/abc/students/x', '/show/abc', '/tasks/abc', '/tasks/abc/preview']) {
-    expect((await page.goto(path))?.status(), path).toBe(404);
+    expect((await open(page, path))?.status(), path).toBe(404);
   }
   const status = async (method: string, path: string, body?: unknown) => (await call(page, method, path, body)).status;
   expect(await status('GET', '/api/tasks/abc')).toBe(404);
