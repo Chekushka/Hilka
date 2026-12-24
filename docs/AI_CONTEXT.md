@@ -226,6 +226,13 @@ Non-obvious invariants:
   never an edit of one result: **deleting a session** (or a whole class) removes its attempts
   with it, and a homework's class checks with theirs (`deleteSession`, `deleteClass`).
 - `sessions.code` is unique only among currently open sessions. Codes are recycled.
+- **A lesson and a class check close themselves 24 hours after they were created** (decided with
+  the project owner): nobody closed them by hand, and a working code shows the class's names.
+  Homework is closed only by the teacher. No scheduler does it — "open" is worked out when asked
+  (`lib/session/lifetime.ts`, and `whereOpen` in `lib/db/session-open.ts` for SQL), so never test
+  `closes_at is null` alone. The unique index still does, so whoever takes a code releases it
+  from a session past its day first (`releaseCode`). The teacher can open a closed lesson again
+  for another day — one made in advance — which sets `opens_at`.
 - `tasks.version` is bumped on publish. Draft edits are invisible to students — this is what
   makes it safe to edit a task while a class is working. A published task is never edited in
   place: edits go to `tasks.revision`, which passes the same publish gate before its fields
@@ -313,6 +320,13 @@ What holds for each of them:
   every attempt it could not judge.
 - An id from a URL is checked by `isUuid` (`lib/uuid.ts`) inside the query that takes it, so a bad
   one is a 404 wherever it is used.
+
+**Response headers** are set in `next.config.ts`: a Content-Security-Policy on every page (scripts
+from this site only, no `eval`, no framing), and the usual small ones everywhere. Skulpt needs
+`eval` and keeps it, because a Worker follows the policy sent with its own script and
+`/_next/static` carries none — a policy added there would stop Python. A new outside resource (an
+image host, a script, an API called from the browser) must be added to the policy or it is blocked.
+`app/(dev)/` pages answer 404 when `VERCEL_ENV` is `production`.
 
 ## Unsent attempts
 

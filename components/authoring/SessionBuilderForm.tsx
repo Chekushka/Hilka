@@ -339,6 +339,7 @@ export function SessionBuilderForm({ classes, initialClassId, tasks, lessons }: 
           ))}
         </ul>
         <p className="mt-4 text-sm text-ink-muted">{t('sessionBuilder.createdManyHint')}</p>
+        {!homework && <p className="mt-2 text-sm text-ink-muted">{t('sessionBuilder.createdLifetime')}</p>}
         <p className="mt-2 text-sm text-ink-muted" data-testid="created-routes-hint">
           {routeTaskIds.support.length + routeTaskIds.extension.length > 0
             ? t('sessionBuilder.createdManyRoutesHint')
@@ -364,6 +365,7 @@ export function SessionBuilderForm({ classes, initialClassId, tasks, lessons }: 
           </p>
         )}
         <p className="mt-4 text-sm text-ink-muted">{t('sessionBuilder.createdHint')}</p>
+        {!homework && <p className="mt-2 text-sm text-ink-muted">{t('sessionBuilder.createdLifetime')}</p>}
         <a
           href={`/dashboard/sessions/${session.id}`}
           className="mt-6 inline-block rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-surface"

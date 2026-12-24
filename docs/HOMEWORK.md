@@ -70,8 +70,10 @@ state.
   attention notice with the current percentage. Power cuts and air-raid alerts are why it is not
   refused outright.
 - The teacher can move the deadline and close the session from the session page. Closing frees
-  the code; before this, nothing closed a session at all, lesson or not.
-- **Not built:** per-student deadline extensions, and `opens_at` (a homework that opens later).
+  the code. A lesson and a class check also close by themselves after a day; homework never does
+  (AI_CONTEXT.md, "Database Schema").
+- **Not built:** per-student deadline extensions, and a homework that opens later (`sessions.opens_at`
+  now means when a closed lesson was last opened again).
 
 ### 2. Identity that survives several days — without accounts
 

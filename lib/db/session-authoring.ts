@@ -4,10 +4,8 @@
  * teacher-side create path, the same split task-authoring.ts draws against
  * lib/db/tasks.ts.
  */
-import { randomInt } from 'node:crypto';
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { DEFAULT_CLASS_SORT, sortClasses } from '@/lib/dashboard/class-order';
-import { SESSION_CODE_ALPHABET, SESSION_CODE_LENGTH } from '@/lib/session/code';
 import type { CreateSessionRequest } from '@/lib/session/create-request';
 import type { TaskPool } from '@/lib/seed';
 import { cleanStudentRoutes, type StudentRoutes } from '@/lib/session/routes';
@@ -20,16 +18,7 @@ import { getClassWithRosterForTeacher } from './classes';
 import { isUuid } from '@/lib/uuid';
 import { getDb, type Executor } from './client';
 import { classes, sessions, tasks, topics } from './schema';
-
-const MAX_MINT_ATTEMPTS = 5;
-
-function generateSessionCode(): string {
-  let code = '';
-  for (let i = 0; i < SESSION_CODE_LENGTH; i++) {
-    code += SESSION_CODE_ALPHABET[randomInt(SESSION_CODE_ALPHABET.length)];
-  }
-  return code;
-}
+import { generateSessionCode, MAX_MINT_ATTEMPTS, releaseCode } from './session-open';
 
 export interface TaskPickerOption {
   id: string;
@@ -208,6 +197,7 @@ export async function createSession(
 ): Promise<{ id: string; code: string }> {
   for (let attempt = 0; attempt < MAX_MINT_ATTEMPTS; attempt++) {
     const code = generateSessionCode();
+    await releaseCode(code, db);
     const [row] = await db
       .insert(sessions)
       .values({

@@ -5,6 +5,7 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { RosterStudent } from '@/lib/classes/roster';
 import type { SessionKind, SessionMode } from '@/lib/session/types';
+import { isSessionOpen } from '@/lib/session/lifetime';
 import { isUuid } from '@/lib/uuid';
 import { getDb } from './client';
 import { attempts, classes, sessions } from './schema';
@@ -134,6 +135,7 @@ export async function listClassesForTeacher(teacherId: string): Promise<TeacherC
       sessionCode: sessions.code,
       sessionMode: sessions.mode,
       sessionKind: sessions.kind,
+      sessionOpensAt: sessions.opensAt,
       sessionClosesAt: sessions.closesAt,
       sessionTaskIds: sessions.taskIds,
       sessionDueAt: sessions.dueAt,
@@ -144,6 +146,7 @@ export async function listClassesForTeacher(teacherId: string): Promise<TeacherC
     .where(eq(classes.teacherId, teacherId))
     .orderBy(asc(classes.title), asc(classes.id), desc(sessions.createdAt), asc(sessions.code));
 
+  const now = Date.now();
   const byClass = new Map<string, TeacherClassSummary>();
   for (const row of rows) {
     let entry = byClass.get(row.classId);
@@ -158,19 +161,21 @@ export async function listClassesForTeacher(teacherId: string): Promise<TeacherC
       };
       byClass.set(row.classId, entry);
     }
-    if (row.sessionId && row.sessionCode && row.sessionMode) {
+    if (row.sessionId && row.sessionCode && row.sessionMode && row.sessionCreatedAt) {
+      const kind = row.sessionKind ?? 'lesson';
+      const lifetime = { kind, createdAt: row.sessionCreatedAt, opensAt: row.sessionOpensAt, closesAt: row.sessionClosesAt };
       entry.sessions.push({
         id: row.sessionId,
         code: row.sessionCode,
         mode: row.sessionMode,
-        kind: row.sessionKind ?? 'lesson',
-        open: row.sessionClosesAt === null,
+        kind,
+        open: isSessionOpen(lifetime, now),
         taskCount: (row.sessionTaskIds ?? []).length,
         dueAt: row.sessionDueAt?.toISOString() ?? null,
-        createdAt: (row.sessionCreatedAt ?? new Date(0)).toISOString()
+        createdAt: row.sessionCreatedAt.toISOString()
       });
       // Rows come newest session first, so the first one seen is the newest.
-      entry.lastActivityAt ??= row.sessionCreatedAt?.toISOString() ?? null;
+      entry.lastActivityAt ??= row.sessionCreatedAt.toISOString();
     }
   }
   // Callers order classes themselves (lib/dashboard/class-order.ts).

@@ -6,14 +6,15 @@
  * Idempotent: keyed by the teacher's email, then by (teacher, class title),
  * then by "the class's currently open session" — re-running updates the same
  * rows rather than duplicating them, the same rule scripts/db/seed-content.ts
- * follows for tasks and topics.
+ * follows for tasks and topics. A lesson closes itself after a day
+ * (lib/session/lifetime.ts); re-running opens the demo one for another.
  *
  *   DATABASE_URL=... npm run db:seed:demo
  *
  * Requires content to be seeded first — a session needs a published task to
  * assign.
  */
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import { cleanStudents } from '@/lib/classes/roster';
 import { getDb } from '@/lib/db/client';
 import { classes, sessions, tasks, teachers } from '@/lib/db/schema';
@@ -71,12 +72,14 @@ async function main() {
     .select({ id: sessions.id })
     .from(sessions)
     .where(and(eq(sessions.classId, classId), isNull(sessions.closesAt)))
+    // The class may have other sessions by now; the one with the code is the demo.
+    .orderBy(desc(eq(sessions.code, DEMO_SESSION_CODE)))
     .limit(1);
 
   if (openSession) {
     await db
       .update(sessions)
-      .set({ code: DEMO_SESSION_CODE, taskIds, allowPaste: true })
+      .set({ code: DEMO_SESSION_CODE, taskIds, allowPaste: true, opensAt: new Date() })
       .where(eq(sessions.id, openSession.id));
     console.log(`session: ${DEMO_SESSION_CODE} (updated)`);
   } else {

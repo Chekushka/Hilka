@@ -206,6 +206,7 @@ function describeSession(session: TeacherSessionDetail, origin: string) {
     kind: session.kind,
     mode: session.mode,
     open: session.open,
+    closesAutomaticallyAt: session.open ? session.autoClosesAt : null,
     dueAt: session.dueAt,
     race: session.game,
     allowPaste: session.allowPaste,
@@ -432,7 +433,7 @@ export const MCP_TOOLS: McpTool<McpContext>[] = [
     name: 'create_session',
     title: 'Create a lesson or homework',
     description:
-      'Creates a session for one or more of the teacher\'s classes and returns its join code and links. One session per class, same tasks and settings. Routes (supportTasks/extensionTasks with studentRoutes) can name students only when one class is given; with several, set them per session afterwards with update_session_routes. A task may appear in only one list.',
+      'Creates a session for one or more of the teacher\'s classes and returns its join code and links. One session per class, same tasks and settings. A lesson closes itself 24 hours after it is created, so make it no earlier than the day before; homework stays open until closed. Routes (supportTasks/extensionTasks with studentRoutes) can name students only when one class is given; with several, set them per session afterwards with update_session_routes. A task may appear in only one list.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -697,7 +698,7 @@ export const MCP_TOOLS: McpTool<McpContext>[] = [
     name: 'close_session',
     title: 'Close a session',
     description:
-      'Closes a session: its code stops working and students can no longer join or submit. Results are kept. It cannot be reopened, so confirm with the teacher first.',
+      'Closes a session: its code stops working and students can no longer join or submit. Results are kept. No tool opens it again (a teacher can open a lesson again on its page), so confirm with the teacher first.',
     inputSchema: { type: 'object', properties: { sessionId: sessionIdSchema }, required: ['sessionId'], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     run: async (args, { teacher }) => {

@@ -1,14 +1,14 @@
 /**
- * Session queries. A session is "open" exactly while `closesAt` is null — the
- * same invariant that lets `sessions.code` be recycled (docs/AI_CONTEXT.md) —
- * so every lookup here filters on it rather than trusting a client-supplied
- * state.
+ * Session queries. A session is "open" until the teacher closes it or, for a
+ * lesson, its day is over (lib/session/lifetime.ts); every lookup here asks
+ * that (`whereOpen`) rather than trusting a client-supplied state.
  */
 import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { findStudent, seedKeyOf, type RosterStudent } from '@/lib/classes/roster';
 import type { SessionRules } from '@/lib/homework/rules';
 import { assignTasks, type AssignmentRule } from '@/lib/seed';
 import { isUuid } from '@/lib/uuid';
+import { autoClosesAt, isSessionOpen } from '@/lib/session/lifetime';
 import {
   cleanStudentRoutes,
   routeOf,
@@ -30,14 +30,18 @@ import { getDb, type Database, type Executor } from './client';
 import { attempts, classes, sessions, tasks } from './schema';
 import { filterToPublishedTaskIds } from './session-authoring';
 import { orderSessionTasks } from './session-mapping';
+import { generateSessionCode, MAX_MINT_ATTEMPTS, releaseCode, whereOpen } from './session-open';
+import { isUniqueViolation } from './task-authoring';
 
 export interface TeacherSessionDetail {
   id: string;
   classId: string;
   code: string;
   classTitle: string;
-  /** `closesAt === null` — drives the dashboard's polling and the "still open" note. */
+  /** Its code works — drives the dashboard's polling and the "still open" note. */
   open: boolean;
+  /** When it closes by itself, ISO; null for homework, which only the teacher closes. */
+  autoClosesAt: string | null;
   /** 'graded' sessions get a suggested grade per student (lib/grading/). */
   mode: SessionMode;
   /** 'homework' grades with lib/homework/grade.ts and shows the deadline and devices. */
@@ -106,7 +110,8 @@ export async function getSessionForTeacher(
     classId: row.session.classId,
     code: row.session.code,
     classTitle: row.classTitle,
-    open: row.session.closesAt === null,
+    open: isSessionOpen(row.session, Date.now()),
+    autoClosesAt: autoClosesAt(row.session)?.toISOString() ?? null,
     mode: row.session.mode,
     kind: row.session.kind,
     dueAt: row.session.dueAt?.toISOString() ?? null,
@@ -128,11 +133,20 @@ export async function getSessionForTeacher(
 /** The class checks of a homework, by code (sessions keep no creation time). The caller has checked the homework is the teacher's. */
 export async function listClassChecks(homeworkId: string): Promise<ClassCheckSummary[]> {
   const rows = await getDb()
-    .select({ id: sessions.id, code: sessions.code, closesAt: sessions.closesAt, taskIds: sessions.taskIds })
+    .select({
+      id: sessions.id,
+      code: sessions.code,
+      kind: sessions.kind,
+      createdAt: sessions.createdAt,
+      opensAt: sessions.opensAt,
+      closesAt: sessions.closesAt,
+      taskIds: sessions.taskIds
+    })
     .from(sessions)
     .where(eq(sessions.checksSessionId, homeworkId))
     .orderBy(asc(sessions.code));
-  return rows.map((row) => ({ id: row.id, code: row.code, open: row.closesAt === null, taskCount: row.taskIds.length }));
+  const now = Date.now();
+  return rows.map((row) => ({ id: row.id, code: row.code, open: isSessionOpen(row, now), taskCount: row.taskIds.length }));
 }
 
 /** One Check in a class check, for the homework's grade (lib/homework/grade.ts). */
@@ -215,7 +229,7 @@ export async function getOpenSessionByCode(code: string): Promise<JoinedSession 
     .select({ session: sessions, roster: classes.students })
     .from(sessions)
     .innerJoin(classes, eq(sessions.classId, classes.id))
-    .where(and(eq(sessions.code, code.toUpperCase()), isNull(sessions.closesAt)))
+    .where(and(eq(sessions.code, code.toUpperCase()), whereOpen()))
     .limit(1);
   if (!row) return null;
 
@@ -259,7 +273,7 @@ export async function getAttemptContext(
     .select({ session: sessions, roster: classes.students })
     .from(sessions)
     .innerJoin(classes, eq(sessions.classId, classes.id))
-    .where(and(eq(sessions.id, sessionId), isNull(sessions.closesAt)))
+    .where(and(eq(sessions.id, sessionId), whereOpen()))
     .limit(1);
   if (!row) return null;
   const { improvementTaskIds, kind, mode } = row.session;
@@ -327,9 +341,8 @@ async function ownedSessionId(sessionId: string, teacherId: string): Promise<str
 }
 
 /**
- * Closes a session: its code stops working and returns to the pool. Nothing
- * closed a session before homework existed — a lesson stayed open until the
- * database was edited — so this serves lessons too.
+ * Closes a session: its code stops working and returns to the pool. A lesson
+ * also closes by itself after a day (lib/session/lifetime.ts); homework only here.
  */
 export async function closeSession(sessionId: string, teacherId: string): Promise<boolean> {
   const id = await ownedSessionId(sessionId, teacherId);
@@ -339,6 +352,30 @@ export async function closeSession(sessionId: string, teacherId: string): Promis
     .set({ closesAt: new Date() })
     .where(and(eq(sessions.id, id), isNull(sessions.closesAt)));
   return true;
+}
+
+/**
+ * Opens a closed lesson or class check again for another day: one made in
+ * advance, or closed too early. Its own code comes back unless another open
+ * session has taken it meanwhile — then it gets a new one. Null when the
+ * session is not this teacher's or is homework.
+ */
+export async function reopenSession(sessionId: string, teacherId: string): Promise<{ code: string } | null> {
+  const session = await getSessionForTeacher(sessionId, teacherId);
+  if (!session || session.kind === 'homework') return null;
+  if (session.open) return { code: session.code };
+  let code = session.code;
+  for (let attempt = 0; attempt < MAX_MINT_ATTEMPTS; attempt++) {
+    await releaseCode(code);
+    try {
+      await getDb().update(sessions).set({ code, opensAt: new Date(), closesAt: null }).where(eq(sessions.id, session.id));
+      return { code };
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      code = generateSessionCode();
+    }
+  }
+  throw new Error('reopenSession: exhausted retries — no free code');
 }
 
 /** Switches the class race on or off. A lesson only: homework and class checks have none. */
@@ -387,7 +424,7 @@ export async function setSessionRoutes(
   const updated = await getDb()
     .update(sessions)
     .set(routes)
-    .where(and(eq(sessions.id, id), ne(sessions.kind, 'check'), isNull(sessions.closesAt)))
+    .where(and(eq(sessions.id, id), ne(sessions.kind, 'check'), whereOpen()))
     .returning({ id: sessions.id });
   return updated.length > 0;
 }

@@ -6,6 +6,7 @@ import { CopyLink } from '@/components/dashboard/CopyLink';
 import { ShowToClassButton } from '@/components/dashboard/ShowToClassButton';
 import { DeleteSessionButton } from '@/components/dashboard/DeleteSessionButton';
 import { RecheckPanel } from '@/components/dashboard/RecheckPanel';
+import { ReopenSessionButton } from '@/components/dashboard/ReopenSessionButton';
 import { SessionControls } from '@/components/dashboard/SessionControls';
 import { SessionRoutesEditor } from '@/components/dashboard/SessionRoutesEditor';
 import { lastRoutesForClass, listPublishedTasksForPicker } from '@/lib/db/session-authoring';
@@ -242,6 +243,12 @@ export default async function SessionDetailPage({
             {' · '}
             {session.open ? t('dashboard.sessionOpen') : t('dashboard.sessionClosed')}
           </p>
+          {session.open && session.autoClosesAt && (
+            <p className="mt-1 text-sm text-ink-muted" data-testid="auto-close">
+              {t('dashboard.autoCloses', { date: formatDeadline(session.autoClosesAt) })}
+            </p>
+          )}
+          {!session.open && !homework && <ReopenSessionButton sessionId={session.id} />}
           {session.open && (
             <div className="mt-3 flex flex-wrap items-center gap-3" data-testid="session-share">
               <ShowToClassButton href={`/show/${session.id}`} />
