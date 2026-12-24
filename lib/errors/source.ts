@@ -87,3 +87,19 @@ export function indentedWithoutReason(code: string, line: number | null): boolea
   if (!current || !previous || current.trim().length === 0) return false;
   return indentOf(current) > indentOf(previous) && !endsWithColon(previous);
 }
+
+/** The line with its text literals and its comment blanked out, leaving only code. */
+export function codeOnly(line: string): string {
+  return line.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#.*/g, ' ');
+}
+
+/** The first character in the line's code that Python has no use for: a Cyrillic letter or a typographic quote. */
+export function foreignCharacter(line: string | undefined): string | null {
+  if (!line) return null;
+  return /[\u0400-\u04FF“”„«»‘’]/.exec(codeOnly(line))?.[0] ?? null;
+}
+
+/** Whether the program itself defines a function of this name. */
+export function definesFunction(code: string, name: string): boolean {
+  return new RegExp(`^\\s*def\\s+${name.replace(/[^\p{L}\p{N}_]/gu, '')}\\s*\\(`, 'mu').test(code);
+}

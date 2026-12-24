@@ -9,7 +9,7 @@ import { lineAt, lines } from './source';
 import { RULES } from './rules';
 import { recordUnmatched } from './unmatched';
 import type { HumanError } from './types';
-import type { PyError } from '@/lib/runner';
+import type { PyError, StopReason } from '@/lib/runner';
 
 const FALLBACK = {
   title: 'Програма зупинилася',
@@ -18,17 +18,39 @@ const FALLBACK = {
 };
 
 /**
- * A timeout is not an error in the student's eyes and must not be phrased as
- * one. The program did not finish; nobody did anything wrong.
+ * A program that was stopped is not an error in the student's eyes and must not
+ * be phrased as one. It did not finish; nobody did anything wrong.
  */
-export function humanizeTimeout(): HumanError {
-  return {
+const STOPPED: Record<StopReason, Pick<HumanError, 'title' | 'explanation' | 'hint'>> = {
+  time: {
     title: 'Програма не завершилася',
     explanation: 'Вона виконувалась надто довго — схоже, цикл не має виходу.',
-    hint: 'Перевір умову циклу while: чи змінюється те, від чого вона залежить?',
-    line: null,
-    ruleId: 'timeout'
-  };
+    hint: 'Перевір умову циклу while: чи змінюється те, від чого вона залежить?'
+  },
+  frozen: {
+    title: 'Програма не завершилася',
+    explanation: 'Вона застрягла на одній дії: схоже, десь вийшло надто велике число, рядок або список.',
+    hint: 'Перевір множення *, степінь ** і range(): які числа туди потрапляють?'
+  },
+  output: {
+    title: 'Програма надрукувала забагато',
+    explanation: 'Її зупинено, щоб вона не друкувала без кінця. Угорі — початок того, що вона вивела.',
+    hint: 'Якщо print() стоїть у циклі, перевір, коли цей цикл має закінчитися.'
+  },
+  drawing: {
+    title: 'Черепашка намалювала забагато',
+    explanation: 'Програму зупинено, щоб вона не малювала без кінця. На полотні — те, що вона встигла.',
+    hint: 'Перевір цикл, у якому рухається черепашка: коли він має закінчитися?'
+  },
+  user: {
+    title: 'Програму зупинено',
+    explanation: 'Твій код на місці — зміни його, якщо треба, і запусти знову.'
+  }
+};
+
+export function humanizeStop(reason: StopReason | null): HumanError {
+  const stopped = reason ?? 'time';
+  return { ...STOPPED[stopped], line: null, ruleId: `stopped-${stopped}` };
 }
 
 export function humanize(error: PyError, code: string): HumanError {

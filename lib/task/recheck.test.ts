@@ -15,6 +15,7 @@ async function fakeRun(code: string, options: RunOptions): Promise<RunResult> {
     dots: [],
     grid: null,
     timedOut: false,
+    stopReason: null,
     inputsConsumed: 0,
     elapsedMs: 1,
     vars: {},

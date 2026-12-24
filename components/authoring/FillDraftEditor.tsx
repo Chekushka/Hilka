@@ -13,7 +13,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CodeEditor } from '@/components/editor/CodeEditor';
 import { GridView } from '@/components/canvas/GridView';
 import { TurtleCanvas } from '@/components/canvas/TurtleCanvas';
-import { humanize, humanizeTimeout } from '@/lib/errors';
+import { humanize, humanizeStop } from '@/lib/errors';
 import { t } from '@/lib/i18n';
 import { createRunner, type GridWorld, type PythonRunner, type RunResult } from '@/lib/runner';
 import { DEFAULT_GRID_WORLD } from '@/lib/task/grid';
@@ -332,7 +332,7 @@ export function FillDraftEditor({ task, initialReferenceCode }: FillDraftEditorP
           </div>
         )}
         {run?.error && <p className="text-sm text-attention">{humanize(run.error, referenceCode).explanation}</p>}
-        {run?.timedOut && <p className="text-sm text-attention">{humanizeTimeout().explanation}</p>}
+        {run?.timedOut && <p className="text-sm text-attention">{humanizeStop(run.stopReason).explanation}</p>}
 
         <button
           type="button"

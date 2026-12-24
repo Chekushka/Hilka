@@ -57,6 +57,9 @@ export interface PendingInput {
   source: string | null;
 }
 
+/** How often a program that keeps printing may redraw the output: each redraw lays out all of it again. */
+const OUTPUT_REFRESH_MS = 60;
+
 const EMPTY_RESULT: RunResult = {
   stdout: '',
   error: null,
@@ -64,6 +67,7 @@ const EMPTY_RESULT: RunResult = {
   dots: [],
   grid: null,
   timedOut: false,
+  stopReason: null,
   inputsConsumed: 0,
   elapsedMs: 0,
   vars: {},
@@ -120,6 +124,8 @@ export function useTaskRunner(task: RunnableTask) {
       )
       .then((reference) => {
         if (cancelled) return;
+        // Without the reference's drawing every Check would compare with nothing.
+        if (reference.timedOut) throw new Error('The reference solution did not finish');
         targetRef.current = reference.drawing;
         setState((previous) => ({
           ...previous,
@@ -152,7 +158,7 @@ export function useTaskRunner(task: RunnableTask) {
    * exactly the old single-run behaviour, so a task with no `cases` is
    * unaffected. Every case's checks (task-level plus its own) are evaluated
    * and merged into one report; a case beyond the first is a case that must
-   * ALSO pass for the task to pass. A case that errors or times out stops
+   * ALSO pass for the task to pass. A case that errors or does not finish stops
    * the run there — that becomes the shown result, same as a plain run's own
    * error/timeout — rather than piling one failure on top of another.
    */
@@ -196,21 +202,36 @@ export function useTaskRunner(task: RunnableTask) {
   const runInteractive = useCallback(async (code: string) => {
     const runner = runnerRef.current;
     if (!runner) return;
-    const result = await runner.run(code, {
-      mode: 'interactive',
-      grid,
-      onStdout: (chunk) =>
-        setState((previous) => ({
-          ...previous,
-          result: { ...(previous.result ?? EMPTY_RESULT), stdout: (previous.result ?? EMPTY_RESULT).stdout + chunk }
-        })),
-      onInputRequest: (prompt, line) =>
-        new Promise<string>((resolve) => {
-          inputResolveRef.current = resolve;
-          const source = line === null ? null : (code.split('\n')[line - 1]?.trim() ?? null);
-          setState((previous) => ({ ...previous, pendingInput: { prompt, line, source } }));
-        })
-    });
+    let printed = '';
+    let refresh: ReturnType<typeof setTimeout> | null = null;
+    const showPrinted = () => {
+      if (refresh !== null) clearTimeout(refresh);
+      refresh = null;
+      // Another task or a reloaded engine has its own output by now.
+      if (runnerRef.current !== runner) return;
+      setState((previous) => ({ ...previous, result: { ...EMPTY_RESULT, stdout: printed } }));
+    };
+    let result: RunResult;
+    try {
+      result = await runner.run(code, {
+        mode: 'interactive',
+        grid,
+        onStdout: (chunk) => {
+          printed += chunk;
+          refresh ??= setTimeout(showPrinted, OUTPUT_REFRESH_MS);
+        },
+        onInputRequest: (prompt, line) =>
+          new Promise<string>((resolve) => {
+            inputResolveRef.current = resolve;
+            const source = line === null ? null : (code.split('\n')[line - 1]?.trim() ?? null);
+            // Everything printed before the question is on screen with it.
+            showPrinted();
+            setState((previous) => ({ ...previous, pendingInput: { prompt, line, source } }));
+          })
+      });
+    } finally {
+      if (refresh !== null) clearTimeout(refresh);
+    }
     inputResolveRef.current = null;
     setState((previous) => ({ ...previous, busy: false, pendingInput: null, result, report: null }));
   }, [grid]);
@@ -252,6 +273,12 @@ export function useTaskRunner(task: RunnableTask) {
   const run = useCallback((code: string) => execute(code, false), [execute]);
   const check = useCallback((code: string) => execute(code, true), [execute]);
 
+  /**
+   * Stops the program now, one waiting in `input()` included. The run then ends
+   * with `stopReason: 'user'` and nothing is judged, so a stopped Check uses no attempt.
+   */
+  const stop = useCallback(() => runnerRef.current?.cancel(), []);
+
   /** Answers the pending `input()` call. A no-op once nothing is waiting. */
   const submitInput = useCallback((value: string) => {
     const resolve = inputResolveRef.current;
@@ -272,5 +299,5 @@ export function useTaskRunner(task: RunnableTask) {
     return runner.parse(code);
   }, []);
 
-  return { ...state, run, check, submitInput, parse, retryEngine };
+  return { ...state, run, check, stop, submitInput, parse, retryEngine };
 }

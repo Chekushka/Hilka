@@ -12,6 +12,8 @@
  * this bundle calls. The recorder it writes into is typed below.
  */
 
+import { MAX_DRAWING_MARKS } from '../limits';
+
 /** Worker-global state the injected module writes into. */
 export interface TurtleRecorder {
   segments: {
@@ -19,7 +21,10 @@ export interface TurtleRecorder {
     color: string; width: number; line: number | null;
   }[];
   dots: { x: number; y: number; size: number; color: string }[];
-  calls: string[];
+  /** Segments and dots a run may leave; one more stops it. */
+  maxMarks: number;
+  /** Set when the program was stopped for drawing more than that. */
+  full: boolean;
   x: number;
   y: number;
   heading: number;
@@ -30,7 +35,7 @@ export interface TurtleRecorder {
 
 export function createRecorder(): TurtleRecorder {
   return {
-    segments: [], dots: [], calls: [],
+    segments: [], dots: [], maxMarks: MAX_DRAWING_MARKS, full: false,
     x: 0, y: 0, heading: 0, pen: true, color: 'black', width: 1
   };
 }
@@ -45,8 +50,18 @@ var $builtinmodule = function (name) {
 
   function rad(d) { return (d * Math.PI) / 180; }
 
+  // A loop that never stops drawing. Thrown like the time limit, and with the
+  // clock run out as well, so an 'except:' in the program cannot carry on.
+  function room() {
+    if (T.segments.length + T.dots.length < T.maxMarks) { return; }
+    T.full = true;
+    Sk.execStart = new Date(0);
+    throw new Sk.builtin.TimeLimitError('Program exceeded drawing limit.');
+  }
+
   function moveTo(nx, ny) {
     if (T.pen) {
+      room();
       T.segments.push({
         x1: T.x, y1: T.y, x2: nx, y2: ny,
         color: T.color, width: T.width, line: null
@@ -73,6 +88,7 @@ var $builtinmodule = function (name) {
     pensize: function (w) { if (w !== undefined) { T.width = Number(w); } },
     speed: function () {},
     dot: function (size) {
+      room();
       T.dots.push({
         x: T.x, y: T.y,
         size: size === undefined ? T.width : Number(size),
@@ -114,7 +130,6 @@ var $builtinmodule = function (name) {
   function wrap(fn, dropSelf) {
     return new Sk.builtin.func(function () {
       var args = Array.prototype.slice.call(arguments, dropSelf ? 1 : 0).map(toJs);
-      T.calls.push(fn);
       api[fn].apply(null, args);
       return Sk.builtin.none.none$;
     });

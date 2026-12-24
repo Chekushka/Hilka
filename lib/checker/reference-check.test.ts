@@ -18,6 +18,7 @@ function result(overrides: Partial<RunResult> = {}): RunResult {
     dots: [],
     grid: null,
     timedOut: false,
+    stopReason: null,
     inputsConsumed: 0,
     elapsedMs: 0,
     vars: {},

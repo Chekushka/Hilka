@@ -9,7 +9,12 @@
  * Only reachable after a run that completed without throwing: `module.$d` is
  * this file's whole input, and a run that raised never resolves with a
  * module to read it from.
+ *
+ * A value too large to be worth comparing — a list of a million numbers left
+ * over from an experiment — is left out like a function is, because copying it
+ * to the page is what would hang.
  */
+import { MAX_STDOUT_CHARS, MAX_VAR_ITEMS } from './limits';
 import type { PyValue } from './types';
 import type { SkulptGlobal, SkulptModule, SkulptPyObject } from './skulpt.d';
 
@@ -18,6 +23,11 @@ declare const Sk: SkulptGlobal;
 const DUNDER = /^__.*__$/;
 const SIMPLE_TYPES = new Set(['bool', 'int', 'float', 'str']);
 const MAX_DEPTH = 6;
+
+/** How many more items this variable may still hand over: its own, so one huge list costs no other variable its place. */
+interface Budget {
+  items: number;
+}
 
 /**
  * Skulpt stores a global under `<name>_$rw$` when `<name>` collides with a
@@ -30,22 +40,25 @@ function unmangle(name: string): string {
   return name.endsWith('_$rw$') ? name.slice(0, -'_$rw$'.length) : name;
 }
 
-function convertValue(value: SkulptPyObject, depth: number): PyValue | undefined {
+function convertValue(value: SkulptPyObject, depth: number, budget: Budget): PyValue | undefined {
   const tpName = (value as { 'tp$name'?: string })['tp$name'];
   if (tpName === 'NoneType') {
     return null;
   }
   if (tpName !== undefined && SIMPLE_TYPES.has(tpName)) {
-    return Sk.ffi.remapToJs(value) as PyValue;
+    const plain = Sk.ffi.remapToJs(value) as PyValue;
+    return typeof plain === 'string' && plain.length > MAX_STDOUT_CHARS ? undefined : plain;
   }
   if (depth >= MAX_DEPTH) {
     return undefined;
   }
   if (tpName === 'list' || tpName === 'tuple') {
     const items = (value as { v: SkulptPyObject[] }).v ?? [];
+    budget.items -= items.length;
+    if (budget.items < 0) return undefined;
     const converted: PyValue[] = [];
     for (const item of items) {
-      const c = convertValue(item, depth + 1);
+      const c = convertValue(item, depth + 1, budget);
       if (c === undefined) return undefined;
       converted.push(c);
     }
@@ -54,10 +67,13 @@ function convertValue(value: SkulptPyObject, depth: number): PyValue | undefined
   if (tpName === 'dict') {
     const dict = value as unknown as { $items(): [SkulptPyObject, SkulptPyObject][] };
     const out: Record<string, PyValue> = {};
-    for (const [key, val] of dict.$items()) {
+    const entries = dict.$items();
+    budget.items -= entries.length;
+    if (budget.items < 0) return undefined;
+    for (const [key, val] of entries) {
       const jsKey = Sk.ffi.remapToJs(key);
       if (typeof jsKey !== 'string' && typeof jsKey !== 'number') return undefined;
-      const converted = convertValue(val, depth + 1);
+      const converted = convertValue(val, depth + 1, budget);
       if (converted === undefined) return undefined;
       out[String(jsKey)] = converted;
     }
@@ -72,7 +88,7 @@ export function extractVars(module: SkulptModule): Record<string, PyValue> {
   const vars: Record<string, PyValue> = {};
   for (const name of Object.keys(module.$d)) {
     if (DUNDER.test(name)) continue;
-    const converted = convertValue(module.$d[name], 0);
+    const converted = convertValue(module.$d[name], 0, { items: MAX_VAR_ITEMS });
     if (converted !== undefined) {
       vars[unmangle(name)] = converted;
     }

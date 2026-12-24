@@ -11,12 +11,13 @@ import { createRobotRecorder, ROBOT_MODULE_PATH, ROBOT_MODULE_SOURCE, robotRun }
 import { patchStrUnicode } from './modules/str-unicode';
 import { createRecorder, TURTLE_MODULE_PATH, TURTLE_MODULE_SOURCE } from './modules/turtle';
 import { skulptToAst } from './ast';
+import { MAX_STDOUT_CHARS } from './limits';
 import { suspensionLine, type SuspensionFrame } from './suspension-line';
 import { describeError } from './describe-error';
 import { extractVars } from './py-values';
 import type { SkulptException, SkulptGlobal, SkulptModule } from './skulpt.d';
 import type { DoneMessage, FromWorker, ToWorker } from './protocol';
-import type { PyError, PyValue } from './types';
+import type { PyError, PyValue, StopReason } from './types';
 
 declare const Sk: SkulptGlobal;
 
@@ -96,11 +97,21 @@ async function handleRun(request: Extract<ToWorker, { type: 'run' }>): Promise<v
   let inputsConsumed = 0;
   let stdout = '';
   let inputWaitMs = 0;
+  let tooMuchOutput = false;
 
   Sk.configure({
     output(text: string) {
-      stdout += text;
-      post({ type: 'stdout', id: request.id, chunk: text });
+      const chunk = text.slice(0, MAX_STDOUT_CHARS - stdout.length);
+      if (chunk.length > 0) {
+        stdout += chunk;
+        post({ type: 'stdout', id: request.id, chunk });
+      }
+      if (chunk.length < text.length) {
+        tooMuchOutput = true;
+        // The clock runs out too, so an `except:` in the program cannot carry on.
+        Sk.execStart = new Date(0);
+        throw new Sk.builtin.TimeLimitError('Program exceeded output limit.');
+      }
     },
     read,
     inputfunTakesPrompt: true,
@@ -177,6 +188,15 @@ async function handleRun(request: Extract<ToWorker, { type: 'run' }>): Promise<v
     }
   });
 
+  // Read from the flags, not from the exception: a program may have caught that one and ended.
+  const stopReason: StopReason | null = tooMuchOutput
+    ? 'output'
+    : recorder.full
+      ? 'drawing'
+      : timedOut
+        ? 'time'
+        : null;
+
   const done: DoneMessage = {
     type: 'done',
     id: request.id,
@@ -185,7 +205,8 @@ async function handleRun(request: Extract<ToWorker, { type: 'run' }>): Promise<v
     drawing: recorder.segments,
     dots: recorder.dots,
     grid: robotRun(robotRecorder),
-    timedOut,
+    timedOut: stopReason !== null,
+    stopReason,
     inputsConsumed,
     elapsedMs: Date.now() - started - inputWaitMs,
     vars,
@@ -202,6 +223,8 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
     // Synchronous and side-effect free, so it can answer between a run's
     // suspensions without disturbing the run.
     post({ type: 'parsed', id: message.id, result: skulptToAst(Sk, message.code) });
+  } else if (message.type === 'ping') {
+    post({ type: 'pong' });
   } else if (message.type === 'input' && pendingInput) {
     pendingInput(message.value);
   }

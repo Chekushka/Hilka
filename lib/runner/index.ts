@@ -24,5 +24,6 @@ export type {
   PyValue,
   RunOptions,
   RunResult,
-  Segment
+  Segment,
+  StopReason
 } from './types';

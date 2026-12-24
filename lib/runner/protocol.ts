@@ -1,5 +1,5 @@
 /** Messages between the adapter on the main thread and the worker. */
-import type { Dot, GridRun, GridWorld, ParseResult, PyError, PyValue, Segment } from './types';
+import type { Dot, GridRun, GridWorld, ParseResult, PyError, PyValue, Segment, StopReason } from './types';
 
 export interface RunRequest {
   type: 'run';
@@ -25,7 +25,12 @@ export interface ParseRequest {
   code: string;
 }
 
-export type ToWorker = RunRequest | InputResponse | ParseRequest;
+/** Is the worker still able to answer? Sent when a run is long past its limit. */
+export interface PingRequest {
+  type: 'ping';
+}
+
+export type ToWorker = RunRequest | InputResponse | ParseRequest | PingRequest;
 
 export interface ReadyMessage {
   type: 'ready';
@@ -60,6 +65,7 @@ export interface DoneMessage {
   dots: Dot[];
   grid: GridRun | null;
   timedOut: boolean;
+  stopReason: StopReason | null;
   inputsConsumed: number;
   elapsedMs: number;
   vars: Record<string, PyValue>;
@@ -72,10 +78,15 @@ export interface ParsedMessage {
   result: ParseResult;
 }
 
+export interface PongMessage {
+  type: 'pong';
+}
+
 export type FromWorker =
   | ReadyMessage
   | CrashedMessage
   | StdoutMessage
   | InputRequestMessage
   | DoneMessage
-  | ParsedMessage;
+  | ParsedMessage
+  | PongMessage;

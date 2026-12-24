@@ -117,12 +117,12 @@ test('running a program that calls input() opens a live answer line', async ({ p
 });
 
 test('an error no rule recognizes is reported for the rule base', async ({ page }) => {
-  // RecursionError is not in lib/errors/'s starter rule set (docs/TASKS.md),
+  // No rule in lib/errors/ covers chr() of an impossible number,
   // so it falls back to the calm generic message and, separately,
   // lib/errors/unmatched.ts's reporter posts it to
   // /api/errors/unmatched (components/task/ResultPanel.tsx) so the rule
   // base can grow from it.
-  await typeSolution(page, 'def f():\n    return f()\nf()');
+  await typeSolution(page, 'print(chr(-1))');
   const [response] = await Promise.all([
     page.waitForResponse((r) => r.url().includes('/api/errors/unmatched') && r.request().method() === 'POST'),
     page.getByRole('button', { name: 'Запустити' }).click()

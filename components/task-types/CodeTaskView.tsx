@@ -53,7 +53,7 @@ export function CodeTaskView({
   const hydrated = useHydrated();
   const world = gridWorldOf(task);
   const runnable = useMemo(() => ({ ...task, grid: world }), [task, world]);
-  const { engine, busy, result, report, target, pendingInput, run, check, submitInput, parse, retryEngine } = useTaskRunner(runnable);
+  const { engine, busy, result, report, target, pendingInput, run, check, stop, submitInput, parse, retryEngine } = useTaskRunner(runnable);
 
   const hintsUsedRef = useRef(0);
   const openedAtRef = useRef(0);
@@ -115,6 +115,7 @@ export function CodeTaskView({
               disabled={disabled}
               passed={report?.passed}
               onRun={() => run(code)}
+              onStop={stop}
               onCheck={retry}
             />
           }

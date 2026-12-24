@@ -66,6 +66,28 @@ describe('shapesMatch', () => {
   });
 });
 
+describe('a very long drawing', () => {
+  // What a program may leave at most (lib/runner/limits.ts): a loop that only stops at its counter.
+  const spiral = Array.from({ length: 20_000 }, (_, i) => seg(i, 0, i + 10, i % 360));
+
+  it('is compared in every rotation without holding the page up', () => {
+    const started = performance.now();
+    expect(shapesMatch(spiral, SQUARE, { normalize: ['translate', 'rotate', 'scale'] })).toBe(false);
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
+  it('still matches when it is the same square drawn over and over, turned', () => {
+    const turned = SQUARE.map((s) => seg(-s.y1, s.x1, -s.y2, s.x2));
+    const over = Array.from({ length: 5000 }, (_, i) => turned[i % 4]);
+    expect(shapesMatch(over, SQUARE, { normalize: ['translate', 'rotate'] })).toBe(true);
+  });
+
+  it('is measured without overflowing the stack', () => {
+    const long = Array.from({ length: 300_000 }, (_, i) => seg(i, -i, i + 1, 0));
+    expect(boundingBox(long)).toEqual([0, -299_999, 300_000, 0]);
+  });
+});
+
 describe('shape properties', () => {
   it('sees a square as closed and an open path as not', () => {
     expect(isClosed(SQUARE)).toBe(true);

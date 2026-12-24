@@ -39,7 +39,7 @@ export interface CaseOutcome {
 export interface CodeCheckOutcome {
   /** The first case's run — what the student sees when nothing errored. */
   shownResult: RunResult | null;
-  /** Set when a case errored or timed out; no report then. */
+  /** Set when a case errored or did not finish (or its reference run was stopped); no report then. */
   erroredResult: RunResult | null;
   cases: CaseOutcome[];
   casesPassed: number;
@@ -71,9 +71,16 @@ export async function checkCode(
     }
     // The expected output for this very input, computed by running the reference (CLAUDE.md rule 5).
     const needsReference = task.referenceCode !== undefined && caseChecks.some((c) => c.kind === 'matches_reference');
-    const referenceStdout = needsReference
-      ? (await run(task.referenceCode!, { mode: 'headless', stdin: runCase.stdin, grid: task.grid })).stdout
-      : undefined;
+    let referenceStdout: string | undefined;
+    if (needsReference) {
+      const referenceRun = await run(task.referenceCode!, { mode: 'headless', stdin: runCase.stdin, grid: task.grid });
+      if (referenceRun.timedOut) {
+        // Stopped before it said what to expect, so there is nothing honest to judge by.
+        erroredResult = referenceRun;
+        break;
+      }
+      referenceStdout = referenceRun.stdout;
+    }
     const report = evaluateChecks(caseChecks, {
       submission: { code },
       run: {
