@@ -8,7 +8,7 @@ import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { findStudent, seedKeyOf, type RosterStudent } from '@/lib/classes/roster';
 import type { SessionRules } from '@/lib/homework/rules';
 import { assignTasks, type AssignmentRule } from '@/lib/seed';
-import { isUuid } from '@/lib/lessons/authoring';
+import { isUuid } from '@/lib/uuid';
 import {
   cleanStudentRoutes,
   routeOf,
@@ -83,6 +83,7 @@ export async function getSessionForTeacher(
   sessionId: string,
   teacherId: string
 ): Promise<TeacherSessionDetail | null> {
+  if (!isUuid(sessionId)) return null;
   const db = getDb();
   const [row] = await db
     .select({ session: sessions, classTitle: classes.title, roster: classes.students })
@@ -315,6 +316,7 @@ export async function lockStudentTask(db: Executor, sessionId: string, studentId
 
 /** The teacher's own session row, for the actions below; null when it is not theirs. */
 async function ownedSessionId(sessionId: string, teacherId: string): Promise<string | null> {
+  if (!isUuid(sessionId)) return null;
   const [row] = await getDb()
     .select({ id: sessions.id })
     .from(sessions)

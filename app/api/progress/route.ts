@@ -6,10 +6,14 @@
  * code keeps being reused rather than a new one minted per save.
  */
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/http/body';
+import { clientKey } from '@/lib/http/client-key';
 import { mintProgressCode, updateProgressCodeState } from '@/lib/db/progress-codes';
 import { formatProgressCode, isValidProgressCode, normalizeProgressCode } from '@/lib/practice/code';
 import { isValidPracticeProgress, type PracticeProgress } from '@/lib/practice/progress';
-import { progressClientKey, progressSaveLimiter } from '@/lib/practice/progress-rate-limiter';
+import { progressSaveLimiter } from '@/lib/practice/progress-rate-limiter';
+
+const MAX_BODY_BYTES = 128 * 1024;
 
 interface RequestBody {
   code?: string;
@@ -24,11 +28,12 @@ function isValidBody(body: unknown): body is RequestBody {
 }
 
 export async function POST(request: Request) {
-  if (!progressSaveLimiter.attempt(progressClientKey(request))) {
+  if (!progressSaveLimiter.attempt(clientKey(request))) {
     return NextResponse.json({ error: 'rate_limited' }, { status: 429 });
   }
 
-  const body: unknown = await request.json().catch(() => null);
+  const read = await readJson(request, MAX_BODY_BYTES);
+  const body = read.ok ? read.value : null;
   if (!isValidBody(body)) {
     return NextResponse.json({ error: 'invalid_body' }, { status: 400 });
   }

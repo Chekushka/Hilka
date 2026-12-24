@@ -4,7 +4,7 @@ import { LessonForm } from '@/components/authoring/LessonForm';
 import { ShowToClassButton } from '@/components/dashboard/ShowToClassButton';
 import { getCurrentTeacher } from '@/lib/auth/current-teacher';
 import { getLessonForAuthoring, listLessonTaskOptions } from '@/lib/db/lesson-authoring';
-import { isUuid } from '@/lib/lessons/authoring';
+import { isUuid } from '@/lib/uuid';
 import { t } from '@/lib/i18n';
 
 export const dynamic = 'force-dynamic';

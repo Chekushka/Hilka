@@ -7,7 +7,9 @@
  * documented trade-off of a client-side checker (CLAUDE.md, "Cheating and
  * Trust") — the fix is a server-side re-check on final submission, not built
  * yet. What this route does enforce is that the row cannot lie about which
- * session, task and roster student (by roster id) it belongs to.
+ * session, task and roster student (by roster id) it belongs to, nor claim a
+ * task version that does not exist (lib/session/attempt-body.ts), which would
+ * hide it from the teacher's re-check.
  *
  * For a file-delivery task the source hash is computed here, from the task as
  * the database knows it — never taken from the body — so a client cannot opt
@@ -32,52 +34,50 @@ import { getDb } from '@/lib/db/client';
 import { getAttemptContext, listOwnAttempts, lockStudentTask } from '@/lib/db/sessions';
 import { getPublishedTaskById } from '@/lib/db/tasks';
 import { canSubmit } from '@/lib/homework/rules';
-import { isUuid } from '@/lib/lessons/authoring';
+import { readJson } from '@/lib/http/body';
+import { clientKey } from '@/lib/http/client-key';
 import { deriveSeed } from '@/lib/seed';
+import { MAX_ATTEMPT_BYTES, parseAttemptBody, recordedVersion } from '@/lib/session/attempt-body';
+import { addressAttemptLimiter, studentAttemptLimiter } from '@/lib/session/attempt-rate-limit';
 import { deviceId } from '@/lib/session/device-cookie';
 import { parseActivity } from '@/lib/task/activity';
 import type { AttemptInput } from '@/lib/session/types';
+import type { Task } from '@/lib/task/types';
 
-function isValidBody(body: unknown): body is AttemptInput {
-  if (typeof body !== 'object' || body === null) return false;
-  const b = body as Record<string, unknown>;
-  return (
-    (b.id === undefined || (typeof b.id === 'string' && isUuid(b.id))) &&
-    typeof b.sessionId === 'string' &&
-    typeof b.studentId === 'string' &&
-    typeof b.taskId === 'string' &&
-    typeof b.taskVersion === 'number' &&
-    typeof b.submittedAnswer === 'object' &&
-    b.submittedAnswer !== null &&
-    typeof b.passed === 'boolean' &&
-    (b.score === undefined || (typeof b.score === 'number' && b.score >= 0 && b.score <= 1)) &&
-    typeof b.hintsUsed === 'number' &&
-    typeof b.durationMs === 'number'
-  );
-}
-
-async function fileSourceHash(body: AttemptInput): Promise<string | null> {
+function fileSourceHash(body: AttemptInput, task: Task | null): string | null {
   const code = body.submittedAnswer.code;
   if (typeof code !== 'string') return null;
-  const task = await getPublishedTaskById(body.taskId);
   if (!task || (task.type !== 'code' && task.type !== 'fix')) return null;
   return task.payload.delivery === 'file' ? hashSource(code) : null;
 }
 
 export async function POST(request: Request) {
-  const body: unknown = await request.json().catch(() => null);
-  if (!isValidBody(body)) {
+  if (!addressAttemptLimiter.attempt(clientKey(request))) {
+    return NextResponse.json({ error: 'rate_limited' }, { status: 429 });
+  }
+  const read = await readJson(request, MAX_ATTEMPT_BYTES);
+  if (!read.ok) {
+    return NextResponse.json({ error: read.error }, { status: read.status });
+  }
+  const claimed = parseAttemptBody(read.value);
+  if (!claimed) {
     return NextResponse.json({ error: 'invalid_body' }, { status: 400 });
   }
+  if (!studentAttemptLimiter.attempt(`${claimed.sessionId}|${claimed.studentId}`)) {
+    return NextResponse.json({ error: 'rate_limited' }, { status: 429 });
+  }
 
-  const context = await getAttemptContext(body.sessionId, body.taskId, body.studentId);
+  const context = await getAttemptContext(claimed.sessionId, claimed.taskId, claimed.studentId);
   if (!context) {
-    if (await isAttemptStored(body)) return NextResponse.json({ id: body.id });
+    if (await isAttemptStored(claimed)) return NextResponse.json({ id: claimed.id });
     return NextResponse.json({ error: 'invalid_session' }, { status: 403 });
   }
 
-  const device = await deviceId();
-  const sourceHash = await fileSourceHash(body);
+  const [device, task] = await Promise.all([deviceId(), getPublishedTaskById(claimed.taskId)]);
+  const body: AttemptInput = task
+    ? { ...claimed, taskVersion: recordedVersion(claimed.taskVersion, task.version) }
+    : claimed;
+  const sourceHash = fileSourceHash(body, task);
   const { student } = context;
   // The variant this student was served (the task route derives the same), kept with the attempt.
   const seed = deriveSeed(body.sessionId, seedKeyOf(student), body.taskId);

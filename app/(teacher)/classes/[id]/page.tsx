@@ -3,7 +3,7 @@ import { notFound, redirect } from 'next/navigation';
 import { ClassForm } from '@/components/authoring/ClassForm';
 import { getCurrentTeacher } from '@/lib/auth/current-teacher';
 import { getClassWithRosterForTeacher, listStudentIdsWithAttempts } from '@/lib/db/classes';
-import { isUuid } from '@/lib/lessons/authoring';
+import { isUuid } from '@/lib/uuid';
 import { t } from '@/lib/i18n';
 
 export const dynamic = 'force-dynamic';

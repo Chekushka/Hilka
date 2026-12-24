@@ -12,6 +12,10 @@ describe('isPlausibleEmail', () => {
     expect(isPlausibleEmail('teacher@school.ua')).toBe(true);
   });
 
+  it('rejects a control character, which the database would refuse', () => {
+    expect(isPlausibleEmail('a\u0000@school.ua')).toBe(false);
+  });
+
   it('rejects typos: no @, no dot after it, spaces, too long', () => {
     expect(isPlausibleEmail('teacher.school.ua')).toBe(false);
     expect(isPlausibleEmail('teacher@school')).toBe(false);

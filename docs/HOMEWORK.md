@@ -244,7 +244,8 @@ Each is an observation for the teacher; none changes a grade, none is shown to a
   `lib/task/recheck.ts` — programs through `lib/task/check-code.ts`, the very routine the room's
   Check now uses, so the two cannot disagree; quiz, predict and parsons answers through the
   evaluator directly — and lists any stored answer that does not pass. An attempt on an older
-  version of a task is counted as not re-checked rather than judged by checks it never faced.
+  version of a task is not judged by checks it never faced: it is listed by student name as not
+  re-checked, with a link to the student's card, as is one with no readable answer.
   Nothing is stored: the result lives on the page.
 - **Paste and edit counts** (homework only, as decided). The code editor reports each change and
   each paste or drop (`CodeEditor`'s `onActivity`); `lib/task/activity.ts` keeps three counts —

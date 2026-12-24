@@ -171,10 +171,3 @@ export function nextLessonOrder(lessons: readonly ExistingLesson[], grade: numbe
   const orders = lessons.filter((lesson) => lesson.grade === grade).map((lesson) => lesson.order);
   return orders.length === 0 ? 1 : Math.max(...orders) + 1;
 }
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** A path id that is not a uuid is a 404, not a Postgres cast error. */
-export function isUuid(value: string): boolean {
-  return UUID.test(value);
-}

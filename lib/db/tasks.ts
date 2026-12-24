@@ -5,6 +5,7 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { programsOf, type ContentTask } from '@/lib/homework/facts';
 import type { Task, TaskPayload, TaskType } from '@/lib/task/types';
+import { isUuid } from '@/lib/uuid';
 import { getDb } from './client';
 import { tasks, topics } from './schema';
 import { toTask } from './task-mapping';
@@ -20,6 +21,7 @@ export async function getPublishedTask(slug: string): Promise<Task | null> {
 
 /** Same rule as `getPublishedTask`, keyed by id — a session stores ids. */
 export async function getPublishedTaskById(id: string): Promise<Task | null> {
+  if (!isUuid(id)) return null;
   const [row] = await getDb()
     .select()
     .from(tasks)

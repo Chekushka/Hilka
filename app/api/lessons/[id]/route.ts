@@ -10,7 +10,8 @@ import { deleteLesson, listExistingLessons, listTaskIds, updateLesson } from '@/
 import { isUniqueViolation } from '@/lib/db/task-authoring';
 import { parseGuessRuns } from '@/lib/lessons/theory';
 import { parseMemoryRuns } from '@/lib/lessons/visuals';
-import { isLessonDraftShaped, isUuid, normalizeLessonDraft, validateLessonDraft } from '@/lib/lessons/authoring';
+import { isLessonDraftShaped, normalizeLessonDraft, validateLessonDraft } from '@/lib/lessons/authoring';
+import { isUuid } from '@/lib/uuid';
 
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const teacher = await getCurrentTeacher();
