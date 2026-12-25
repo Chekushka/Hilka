@@ -36,14 +36,14 @@ function storableAnswer(value: unknown, depth = 0): unknown {
 
 export function parseAttemptBody(body: unknown): AttemptInput | null {
   if (typeof body !== 'object' || body === null) return null;
-  const { id, sessionId, studentId, taskId, taskVersion, submittedAnswer, passed, score, hintsUsed, durationMs, activity } =
+  const { id, sessionId, studentId, taskId, taskVersion, submittedAnswer, passed, score, hintsUsed, durationMs, activity, waitedMs } =
     body as Record<string, unknown>;
   if (id !== undefined && !(typeof id === 'string' && isUuid(id))) return null;
   if (typeof sessionId !== 'string' || !isUuid(sessionId)) return null;
   if (typeof taskId !== 'string' || !isUuid(taskId)) return null;
   if (typeof studentId !== 'string' || studentId !== storableText(studentId)) return null;
   if (!isNumber(taskVersion) || !Number.isInteger(taskVersion) || taskVersion < 1 || taskVersion > MAX_INT32) return null;
-  if (typeof passed !== 'boolean') return null;
+  if (passed !== undefined && typeof passed !== 'boolean') return null;
   if (score !== undefined && !(isNumber(score) && score >= 0 && score <= 1)) return null;
   if (!isNumber(hintsUsed) || !isNumber(durationMs)) return null;
   if (typeof submittedAnswer !== 'object' || submittedAnswer === null || Array.isArray(submittedAnswer)) return null;
@@ -60,7 +60,8 @@ export function parseAttemptBody(body: unknown): AttemptInput | null {
     score,
     hintsUsed: inRange(hintsUsed, MAX_HINTS),
     durationMs: inRange(durationMs, MAX_INT32),
-    activity
+    activity,
+    waitedMs: isNumber(waitedMs) ? inRange(waitedMs, MAX_INT32) : 0
   };
 }
 

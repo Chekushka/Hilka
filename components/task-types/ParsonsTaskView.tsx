@@ -3,9 +3,10 @@
 /**
  * A Parsons puzzle: assemble a program from lines given out of order,
  * distractors mixed in. Nothing executes and nothing can raise a syntax
- * error, so feedback is instant (docs/TASK_SCHEMA.md) — Check runs the
- * declarative evaluator directly against the assembled order, no runner
- * involved.
+ * error (docs/TASK_SCHEMA.md) — Check judges the assembled order directly, no
+ * runner involved: here in practice, on the server in a session
+ * (lib/task/use-answer-check.ts). Lines are numbered by the bank
+ * (lib/task/parsons.ts, `parsonsBank`), which says nothing about their place.
  *
  * `indentMode: 'given'` shows each line's indent for context, fixed, not
  * graded. `'chosen'` (lib/task/types.ts) hides it — every line starts flat
@@ -16,7 +17,7 @@
  * add/remove buttons alone, so a student who cannot or does not want to drag
  * still has a complete keyboard path: remove and re-add in the right order.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   DndContext,
   KeyboardSensor,
@@ -34,16 +35,16 @@ import {
   verticalListSortingStrategy
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { evaluateChecks, type CheckReport } from '@/lib/checker';
 import { isNumberList, useDraft } from '@/lib/task/draft';
 import { CheckReportPanel } from '@/components/task/CheckReportPanel';
 import type { NextTaskAction } from '@/components/task/NextTaskButton';
-import { CheckAction, DockIdle, WorkspaceDock } from '@/components/task/WorkspaceDock';
+import { CheckAction, WorkspaceDock } from '@/components/task/WorkspaceDock';
 import { SuccessPanel } from '@/components/task/SuccessPanel';
 import { WorkspaceFrame, type WorkspaceChrome } from '@/components/task/WorkspaceFrame';
 import { t } from '@/lib/i18n';
-import { parsonsPool, type ParsonsPoolItem } from '@/lib/task/parsons';
+import { parsonsBank, type ParsonsBankItem } from '@/lib/task/parsons';
 import type { AttemptOutcome, ParsonsTask } from '@/lib/task/types';
+import { useAnswerCheck, type ServerCheck } from '@/lib/task/use-answer-check';
 
 interface ParsonsTaskViewProps {
   task: ParsonsTask;
@@ -53,6 +54,8 @@ interface ParsonsTaskViewProps {
   chrome?: WorkspaceChrome;
   /** lib/task/draft.ts: keeps the unfinished answer while another task is open. */
   draftScope?: string;
+  /** Set in a session, where the server is the judge (lib/task/use-answer-check.ts). */
+  serverCheck?: ServerCheck;
 }
 
 function shuffled<T>(items: T[]): T[] {
@@ -77,7 +80,7 @@ function IndentGuides({ level }: { level: number }) {
 
 const lineClass = 'whitespace-pre font-mono text-base text-ink';
 
-function BankRow({ item, onAdd }: { item: ParsonsPoolItem; onAdd: () => void }) {
+function BankRow({ item, onAdd }: { item: ParsonsBankItem; onAdd: () => void }) {
   return (
     <li className="flex items-center justify-between gap-3 rounded-lg border-[1.5px] border-line bg-surface px-4 py-2.5 hover:border-accent">
       <span className={`min-w-0 overflow-x-auto ${lineClass}`}>{item.text}</span>
@@ -98,14 +101,14 @@ function AnswerRow({
   onRemove,
   onIndentChange
 }: {
-  item: ParsonsPoolItem;
+  item: ParsonsBankItem;
   indent: number;
   onRemove: () => void;
   /** Present only in `indentMode: 'chosen'` — absent means indent is fixed, per `'given'`. */
   onIndentChange?: (delta: number) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: item.poolIndex
+    id: item.bankIndex
   });
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -177,73 +180,68 @@ const isIndentRecord = (value: unknown): value is Record<number, number> =>
   !Array.isArray(value) &&
   Object.values(value).every((indent) => Number.isInteger(indent) && indent >= 0);
 
-export function ParsonsTaskView({ task, onSubmitAttempt, hintsEnabled = true, next, chrome, draftScope }: ParsonsTaskViewProps) {
+export function ParsonsTaskView({ task, onSubmitAttempt, hintsEnabled = true, next, chrome, draftScope, serverCheck }: ParsonsTaskViewProps) {
   const isChosen = task.payload.indentMode === 'chosen';
-  const pool = useMemo(() => parsonsPool(task.payload), [task.payload]);
-  const byIndex = useMemo(() => new Map(pool.map((item) => [item.poolIndex, item])), [pool]);
+  const pool = useMemo(() => parsonsBank(task.payload), [task.payload]);
+  const byIndex = useMemo(() => new Map(pool.map((item) => [item.bankIndex, item])), [pool]);
 
   // The bank keeps one shuffle for the visit; what is in the answer is the draft (lib/task/draft.ts).
-  const [bankOrder] = useState<number[]>(() => shuffled(pool.map((item) => item.poolIndex)));
+  const [bankOrder] = useState<number[]>(() => shuffled(pool.map((item) => item.bankIndex)));
   const [answer, setAnswer] = useDraft<number[]>(
     draftScope,
-    task,
+    // `:bank` — drafts from before the bank had numbers of its own meant other lines.
+    { id: `${task.id}:bank`, version: task.version },
     [],
     (value): value is number[] =>
       isNumberList(value) && new Set(value).size === value.length && value.every((index) => byIndex.has(index))
   );
-  const bank = bankOrder.filter((poolIndex) => !answer.includes(poolIndex));
+  const bank = bankOrder.filter((bankIndex) => !answer.includes(bankIndex));
   // 'chosen' only — every line starts flat; the student sets each one's
   // indent, which is the whole thing being graded. Unset entries read as 0.
   const [chosenIndents, setChosenIndents] = useDraft<Record<number, number>>(
     draftScope,
     // Kept beside the order, under its own key.
-    { id: `${task.id}:indents`, version: task.version },
+    { id: `${task.id}:bank-indents`, version: task.version },
     {},
     isIndentRecord
   );
-  const [report, setReport] = useState<CheckReport | null>(null);
+  const { verdict, waiting, delayed, onRevealHint, onEdit, check } = useAnswerCheck(task, { onSubmitAttempt, serverCheck });
 
-  function indentOf(poolIndex: number): number {
-    return isChosen ? (chosenIndents[poolIndex] ?? 0) : (byIndex.get(poolIndex)?.indent ?? 0);
+  function indentOf(bankIndex: number): number {
+    return isChosen ? (chosenIndents[bankIndex] ?? 0) : (byIndex.get(bankIndex)?.indent ?? 0);
   }
 
-  function changeIndent(poolIndex: number, delta: number) {
-    setReport(null);
+  function changeIndent(bankIndex: number, delta: number) {
+    onEdit();
     setChosenIndents((previous) => ({
       ...previous,
-      [poolIndex]: Math.max(0, (previous[poolIndex] ?? 0) + delta)
+      [bankIndex]: Math.max(0, (previous[bankIndex] ?? 0) + delta)
     }));
   }
-
-  const hintsUsedRef = useRef(0);
-  const openedAtRef = useRef(0);
-  useEffect(() => {
-    openedAtRef.current = Date.now();
-  }, []);
 
   const sensors = useSensors(
     useSensor(PointerSensor),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
-  function addToAnswer(poolIndex: number) {
-    setReport(null);
-    setAnswer((previous) => [...previous, poolIndex]);
+  function addToAnswer(bankIndex: number) {
+    onEdit();
+    setAnswer((previous) => [...previous, bankIndex]);
   }
 
-  function removeFromAnswer(poolIndex: number) {
-    setReport(null);
-    setAnswer((previous) => previous.filter((i) => i !== poolIndex));
+  function removeFromAnswer(bankIndex: number) {
+    onEdit();
+    setAnswer((previous) => previous.filter((i) => i !== bankIndex));
     // Re-adding starts flat again, same as its first placement.
     setChosenIndents((previous) =>
-      Object.fromEntries(Object.entries(previous).filter(([key]) => Number(key) !== poolIndex))
+      Object.fromEntries(Object.entries(previous).filter(([key]) => Number(key) !== bankIndex))
     );
   }
 
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-    setReport(null);
+    onEdit();
     setAnswer((previous) => {
       const from = previous.indexOf(Number(active.id));
       const to = previous.indexOf(Number(over.id));
@@ -252,18 +250,8 @@ export function ParsonsTaskView({ task, onSubmitAttempt, hintsEnabled = true, ne
     });
   }
 
-  function check() {
-    const submission = {
-      orderedLines: answer.map((poolIndex) => ({ index: poolIndex, indent: indentOf(poolIndex) }))
-    };
-    const nextReport = evaluateChecks(task.checks, { submission });
-    setReport(nextReport);
-    onSubmitAttempt?.({
-      passed: nextReport.passed,
-      hintsUsed: hintsUsedRef.current,
-      durationMs: Date.now() - openedAtRef.current,
-      submittedAnswer: submission
-    });
+  function handIn() {
+    check({ orderedLines: answer.map((bankIndex) => ({ index: bankIndex, indent: indentOf(bankIndex) })) });
   }
 
   return (
@@ -271,28 +259,30 @@ export function ParsonsTaskView({ task, onSubmitAttempt, hintsEnabled = true, ne
       task={task}
       chrome={chrome}
       hints={hintsEnabled ? task.hints : []}
-      onRevealHint={() => (hintsUsedRef.current += 1)}
-      success={report?.passed ? <SuccessPanel next={next} /> : undefined}
+      onRevealHint={onRevealHint}
+      success={verdict?.passed ? <SuccessPanel next={next} /> : undefined}
       dock={
         <WorkspaceDock
-          scrollKey={report ?? undefined}
-          actions={<CheckAction disabled={answer.length === 0} passed={report?.passed} onCheck={check} />}
-          next={report?.passed ? next : undefined}
+          scrollKey={verdict ?? (waiting || undefined)}
+          actions={
+            <CheckAction disabled={answer.length === 0} busy={waiting} passed={verdict?.passed} onCheck={handIn} />
+          }
+          next={verdict?.passed ? next : undefined}
         >
-          {report ? <CheckReportPanel report={report} /> : <DockIdle>{t('workspace.checkIdle')}</DockIdle>}
+          <CheckReportPanel verdict={verdict} waiting={waiting} delayed={delayed} />
         </WorkspaceDock>
       }
     >
-      <div className="flex flex-col gap-6 px-6 py-6 lg:px-8">
+      <fieldset disabled={waiting} aria-label={t('workspace.work.parsons')} className="flex min-w-0 flex-col gap-6 px-6 py-6 lg:px-8">
         <section aria-labelledby="parsons-bank-title">
           <h2 id="parsons-bank-title" className="text-sm font-semibold text-ink-muted">
             {t('parsons.bankTitle')}
           </h2>
           <ul className="mt-2 flex flex-col gap-2">
             {bank.length === 0 && <li className="text-sm text-ink-muted">{t('parsons.bankEmpty')}</li>}
-            {bank.map((poolIndex) => {
-              const item = byIndex.get(poolIndex);
-              return item ? <BankRow key={poolIndex} item={item} onAdd={() => addToAnswer(poolIndex)} /> : null;
+            {bank.map((bankIndex) => {
+              const item = byIndex.get(bankIndex);
+              return item ? <BankRow key={bankIndex} item={item} onAdd={() => addToAnswer(bankIndex)} /> : null;
             })}
           </ul>
         </section>
@@ -302,22 +292,22 @@ export function ParsonsTaskView({ task, onSubmitAttempt, hintsEnabled = true, ne
             {t('parsons.answerTitle')}
           </h2>
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-            <SortableContext items={answer} strategy={verticalListSortingStrategy}>
+            <SortableContext items={answer} disabled={waiting} strategy={verticalListSortingStrategy}>
               <ul className="mt-2 flex min-h-[4.5rem] flex-col gap-2 rounded-xl border-2 border-dashed border-line bg-code-bg p-2.5">
                 {answer.length === 0 && (
                   <li className="flex flex-1 items-center justify-center px-2 py-3 text-sm text-ink-muted">
                     {t('parsons.answerEmpty')}
                   </li>
                 )}
-                {answer.map((poolIndex) => {
-                  const item = byIndex.get(poolIndex);
+                {answer.map((bankIndex) => {
+                  const item = byIndex.get(bankIndex);
                   return item ? (
                     <AnswerRow
-                      key={poolIndex}
+                      key={bankIndex}
                       item={item}
-                      indent={indentOf(poolIndex)}
-                      onRemove={() => removeFromAnswer(poolIndex)}
-                      onIndentChange={isChosen ? (delta) => changeIndent(poolIndex, delta) : undefined}
+                      indent={indentOf(bankIndex)}
+                      onRemove={() => removeFromAnswer(bankIndex)}
+                      onIndentChange={isChosen ? (delta) => changeIndent(bankIndex, delta) : undefined}
                     />
                   ) : null;
                 })}
@@ -325,7 +315,7 @@ export function ParsonsTaskView({ task, onSubmitAttempt, hintsEnabled = true, ne
             </SortableContext>
           </DndContext>
         </section>
-      </div>
+      </fieldset>
     </WorkspaceFrame>
   );
 }

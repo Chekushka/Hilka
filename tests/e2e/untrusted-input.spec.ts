@@ -72,8 +72,11 @@ test('a forged attempt cannot hide from the re-check, and one it cannot check is
     await page.reload();
   }
   const forged = { sessionId: session.body.id, passed: true, hintsUsed: 0, durationMs: 1.5 };
-  // A version that does not exist used to keep the attempt out of the re-check for good.
-  const wrong = { ...forged, studentId: roster['Олена'], taskId: quizId, taskVersion: 999, submittedAnswer: { choiceIndices: [99] } };
+  // The server judges a quiz itself (tests/e2e/server-judge.spec.ts), and cannot judge a version that does not exist.
+  const invented = { ...forged, studentId: roster['Олена'], taskId: quizId, taskVersion: 999, submittedAnswer: { choiceIndices: [99] } };
+  expect((await call(page, 'POST', '/api/attempts', invented)).status).toBe(409);
+  // A program's verdict is still the browser's. Such a version used to keep the attempt out of the re-check for good.
+  const wrong = { ...forged, studentId: roster['Олена'], taskId: squareId, taskVersion: 999, submittedAnswer: { code: 'print(1)' } };
   expect((await call(page, 'POST', '/api/attempts', wrong)).status).toBe(201);
   const empty = { ...forged, studentId: roster['Ігор'], taskId: squareId, taskVersion: 1, submittedAnswer: {} };
   expect((await call(page, 'POST', '/api/attempts', empty)).status).toBe(201);
