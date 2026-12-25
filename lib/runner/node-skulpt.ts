@@ -7,12 +7,13 @@
  */
 import { createRequire } from 'node:module';
 import { skulptToAst } from './ast';
+import { describeError } from './describe-error';
 import { RANDOM_MODULE_PATH, RANDOM_MODULE_SOURCE } from './modules/random';
 import { createRobotRecorder, ROBOT_MODULE_PATH, ROBOT_MODULE_SOURCE } from './modules/robot';
 import { patchStrUnicode } from './modules/str-unicode';
 import { createRecorder, TURTLE_MODULE_PATH, TURTLE_MODULE_SOURCE } from './modules/turtle';
 import type { SkulptException, SkulptGlobal } from './skulpt.d';
-import type { ParseResult } from './types';
+import type { ParseResult, PyError } from './types';
 
 let loaded: SkulptGlobal | null = null;
 
@@ -48,11 +49,18 @@ export interface NodeRunResult {
   stdout: string;
   /** `Type: message`, or null when the program finished. */
   error: string | null;
+  /** The same error as the browser's runner reports it. */
+  pyError: PyError | null;
 }
 
 export async function runInNode(code: string, stdin: string[] = []): Promise<NodeRunResult> {
   const Sk = skulpt();
-  (globalThis as unknown as { __robot__: ReturnType<typeof createRobotRecorder> }).__robot__ = createRobotRecorder();
+  const scope = globalThis as unknown as {
+    __robot__: ReturnType<typeof createRobotRecorder>;
+    __turtle__: ReturnType<typeof createRecorder>;
+  };
+  scope.__robot__ = createRobotRecorder();
+  scope.__turtle__ = createRecorder();
   const queue = stdin.slice();
   let stdout = '';
   Sk.configure({
@@ -80,10 +88,10 @@ export async function runInNode(code: string, stdin: string[] = []): Promise<Nod
   });
   try {
     await Sk.misceval.asyncToPromise(() => Sk.importMainWithBody('<stdin>', false, code, true));
-    return { stdout, error: null };
+    return { stdout, error: null, pyError: null };
   } catch (caught) {
     const e = caught as SkulptException;
-    return { stdout, error: `${e.tp$name ?? 'Error'}: ${String(e)}` };
+    return { stdout, error: `${e.tp$name ?? 'Error'}: ${String(e)}`, pyError: describeError(Sk, caught) };
   }
 }
 

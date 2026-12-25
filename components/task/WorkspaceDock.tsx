@@ -17,7 +17,7 @@
  * what "check" would do. Run and Hand in are the largest, most contrasting
  * controls on the screen (project owner, after classroom use).
  */
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useGatedCheck } from './CheckGate';
 import { EngineFailed, EngineLoading } from './EngineLoading';
 import { NextTaskButton, type NextTaskAction } from './NextTaskButton';
@@ -121,6 +121,8 @@ const secondary =
  */
 const big = 'inline-flex min-h-12 items-center gap-2.5 rounded-xl px-6 py-3 text-base font-bold disabled:opacity-60';
 const runClass = `${big} bg-accent text-surface hover:brightness-110`;
+/** Stop: the place and size of Run, but an outline — it ends something, and starts nothing. */
+const stopClass = `${big} bg-surface ring-2 ring-inset ring-accent text-accent hover:bg-accent-soft`;
 const submitClass = `${big} bg-growth text-on-bright hover:brightness-105`;
 /** The way on after a pass: the primary look, a step larger, and the success moment's one opening movement. */
 const nextClass = `success-open ${big} bg-accent text-surface`;
@@ -129,6 +131,14 @@ function PlayIcon() {
   return (
     <svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4 flex-none">
       <path d="M4 2.5v11l9.5-5.5z" fill="currentColor" />
+    </svg>
+  );
+}
+
+function StopIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4 flex-none">
+      <rect x="3" y="3" width="10" height="10" rx="1.5" fill="currentColor" />
     </svg>
   );
 }
@@ -151,16 +161,25 @@ function Spinner() {
 }
 
 /**
+ * How long a program runs before Run turns into Stop. Most finish well within
+ * it, so the button does not flicker, and the second click of a double click on
+ * Run is over by then.
+ */
+const STOP_AFTER_MS = 500;
+
+/**
  * Run and Hand in for the task types that execute Python. Run comes first —
- * it is the one pressed again and again — and Hand in beside it. Four states:
- * idle, running, disabled, and the engine still loading (disabled, with the
- * loading mark in the dock).
+ * it is the one pressed again and again — and Hand in beside it. Five states:
+ * idle, running, running for a while (Run becomes Stop, also while the program
+ * waits in input()), disabled, and the engine still loading (disabled, with
+ * the loading mark in the dock).
  */
 export function RunCheckActions({
   busy,
   disabled,
   passed = false,
   onRun,
+  onStop,
   onCheck
 }: {
   busy: boolean;
@@ -168,15 +187,34 @@ export function RunCheckActions({
   /** After a pass the way on is the primary button, so both step back. */
   passed?: boolean;
   onRun: () => void;
+  /** Ends the program that is running, whichever button started it. */
+  onStop: () => void;
   onCheck: () => void;
 }) {
   const check = useGatedCheck(onCheck);
+  const [stoppable, setStoppable] = useState(false);
+  useEffect(() => {
+    if (!busy) return;
+    const timer = setTimeout(() => setStoppable(true), STOP_AFTER_MS);
+    return () => {
+      clearTimeout(timer);
+      setStoppable(false);
+    };
+  }, [busy]);
+
   return (
     <div className="flex items-center gap-2.5">
-      <button type="button" onClick={onRun} disabled={disabled} className={passed ? secondary : runClass}>
-        {busy ? <Spinner /> : <PlayIcon />}
-        {busy ? t('workspace.running') : t('workspace.run')}
-      </button>
+      {busy && stoppable ? (
+        <button type="button" onClick={onStop} className={stopClass}>
+          <StopIcon />
+          {t('workspace.stop')}
+        </button>
+      ) : (
+        <button type="button" onClick={onRun} disabled={disabled} className={passed ? secondary : runClass}>
+          {busy ? <Spinner /> : <PlayIcon />}
+          {busy ? t('workspace.running') : t('workspace.run')}
+        </button>
+      )}
       <button type="button" onClick={check} disabled={disabled} className={passed ? secondary : submitClass}>
         <SubmitIcon />
         {busy ? t('workspace.checking') : t('workspace.check')}

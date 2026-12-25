@@ -10,6 +10,8 @@
  * never use the word "помилка" as a heading.
  */
 import {
+  definesFunction,
+  foreignCharacter,
   indentedWithoutReason,
   lineAt,
   missingColon,
@@ -23,6 +25,26 @@ function named(message: string): string | null {
   return /name '(.+?)' is not defined/.exec(message)?.[1] ?? null;
 }
 
+/** The student read a value with input() somewhere: then text where a number belongs has one likely cause. */
+function readsInput(code: string): boolean {
+  return /\binput\s*\(/.test(code);
+}
+
+const CONVERT_INPUT =
+  'Оберни введення у перетворення: int(input()) для цілого числа або float(input()) для дробового.';
+
+/** `unsupported operand type(s) for ** or pow(): 'str' and 'int'` → the sign and both types. */
+function operands(message: string): { sign: string; left: string; right: string } | null {
+  const match = /unsupported operand type\(s\) for (\S+?)(?: or pow\(\))?: '(.+?)' and '(.+?)'/.exec(message);
+  return match && { sign: match[1], left: match[2], right: match[3] };
+}
+
+/** `'<' not supported between instances of 'str' and 'int'` → both types. */
+function compared(message: string): { left: string; right: string } | null {
+  const match = /not supported between instances of '(.+?)' and '(.+?)'/.exec(message);
+  return match && { left: match[1], right: match[2] };
+}
+
 export const RULES: Rule[] = [
   // Rule #1. The single most common mistake of grade 8: input() returns text,
   // and the first project of the year is arithmetic on it. If this one reaches
@@ -32,12 +54,43 @@ export const RULES: Rule[] = [
     type: 'TypeError',
     matches: (error, { code }) =>
       /cannot concatenate 'str' and '(int|float)' objects/.test(error.message) &&
-      /\binput\s*\(/.test(code),
+      readsInput(code),
     build: () => ({
       title: 'Тут текст і число разом',
       explanation:
         'input() завжди дає текст, навіть коли ти ввів число. Текст і число не додаються.',
-      hint: 'Оберни введення у перетворення: int(input()) для цілого числа або float(input()) для дробового.'
+      hint: CONVERT_INPUT
+    })
+  },
+  // The same mistake with every other sign: input() - 1, input() / 2, x += input(), range(input()).
+  {
+    id: 'input-math',
+    type: 'TypeError',
+    matches: (error, { code }) => {
+      if (!readsInput(code)) return false;
+      const pair = operands(error.message);
+      return (
+        (pair !== null && (pair.left === 'str' || pair.right === 'str')) ||
+        /can't multiply sequence by non-int|'str' object cannot be interpreted as an integer/.test(error.message)
+      );
+    },
+    build: () => ({
+      title: 'Тут текст замість числа',
+      explanation: 'input() завжди дає текст, навіть коли ти ввів число. З текстом Python не рахує.',
+      hint: CONVERT_INPUT
+    })
+  },
+  {
+    id: 'input-comparison',
+    type: 'TypeError',
+    matches: (error, { code }) => {
+      const pair = compared(error.message);
+      return readsInput(code) && pair !== null && (pair.left === 'str') !== (pair.right === 'str');
+    },
+    build: () => ({
+      title: 'Текст і число не порівнюються',
+      explanation: 'input() завжди дає текст, навіть коли ти ввів число. Що з них більше, Python сказати не може.',
+      hint: CONVERT_INPUT
     })
   },
   // A program that reads more values than the task supplies. Without this rule
@@ -75,6 +128,52 @@ export const RULES: Rule[] = [
       explanation:
         'Ця назва ще ніде не з’явилася: або змінну не створено вище, або в назві є одруківка.',
       hint: 'Перевір написання — великі й малі літери теж мають значення.'
+    })
+  },
+  {
+    id: 'variable-before-value',
+    type: 'UnboundLocalError',
+    matches: () => true,
+    build: (error) => {
+      const name = /local variable '(.+?)'/.exec(error.message)?.[1] ?? '';
+      return {
+        title: `Усередині функції ${name} ще не має значення`,
+        explanation:
+          'Функція має власні змінні. Якщо вона щось записує у змінну, то не бачить однойменної змінної зовні.',
+        hint: 'Передай значення у функцію через дужки, а результат поверни через return.'
+      };
+    }
+  },
+  // A Cyrillic «х» or «с» looks exactly like the Latin one, so the student cannot see this mistake at all.
+  {
+    id: 'syntax-foreign-character',
+    type: 'SyntaxError',
+    matches: (error, { code }) =>
+      /bad token/.test(error.message) && foreignCharacter(lineAt(code, error.line)) !== null,
+    build: (error, { code }) => {
+      const character = foreignCharacter(lineAt(code, error.line)) ?? '';
+      return /[“”„«»‘’]/.test(character)
+        ? {
+            title: 'Інші лапки',
+            explanation: `Python розуміє лише прямі лапки, а тут ${character} — такі ставить текстовий редактор.`,
+            hint: 'Зітри їх і набери тут "прямі лапки".'
+          }
+        : {
+            title: `Тут українська літера «${character}»`,
+            explanation:
+              'Назви й команди пишуться англійськими літерами. Деякі літери виглядають однаково, але для Python вони різні.',
+            hint: 'Перемкни клавіатуру на англійську і набери це слово знову. Українською можна писати в лапках.'
+          };
+    }
+  },
+  {
+    id: 'syntax-uneven-indent',
+    type: 'SyntaxError',
+    matches: (error) => /unindent does not match/.test(error.message),
+    build: () => ({
+      title: 'Відступи не збігаються',
+      explanation: 'Цей рядок зсунутий не так, як рядки вище, і Python не розуміє, до якого блоку він належить.',
+      hint: 'Рядки одного блоку мають однаковий відступ — зазвичай чотири пробіли.'
     })
   },
   // Skulpt says "bad input" for every one of these, so the line itself decides.
@@ -217,6 +316,16 @@ export const RULES: Rule[] = [
     })
   },
   {
+    id: 'multiply-by-fraction',
+    type: 'TypeError',
+    matches: (error) => /can't multiply sequence by non-int of type 'float'/.test(error.message),
+    build: () => ({
+      title: 'Повторити можна лише ціле число разів',
+      explanation: 'Рядок або список множиться на ціле число, а тут воно дробове.',
+      hint: 'Якщо це має бути множення чисел, перетвори текст на число: float(...).'
+    })
+  },
+  {
     id: 'multiply-sequence',
     type: 'TypeError',
     matches: (error) => /can't multiply sequence by non-int/.test(error.message),
@@ -229,12 +338,18 @@ export const RULES: Rule[] = [
   {
     id: 'argument-count',
     type: 'TypeError',
-    matches: (error) => /positional argument/.test(error.message),
-    build: () => ({
-      title: 'Інша кількість аргументів',
-      explanation: 'Функція чекає не стільки значень у дужках, скільки ти передав.',
-      hint: 'Подивись на рядок з def — скільки імен у дужках, стільки значень і треба.'
-    })
+    matches: (error) => /positional argument|(missing|takes) .*argument/.test(error.message),
+    build: (error, { code }) => {
+      const name = /^(\w+)\(\)/.exec(error.message)?.[1];
+      return {
+        title: 'Інша кількість аргументів',
+        explanation: 'Функція чекає не стільки значень у дужках, скільки ти передав.',
+        hint:
+          name && !definesFunction(code, name)
+            ? `Перевір, що пишуть у дужках після ${name}: кожне значення відокремлюється комою.`
+            : 'Подивись на рядок з def — скільки імен у дужках, стільки значень і треба.'
+      };
+    }
   },
   {
     id: 'unknown-module',
@@ -255,8 +370,305 @@ export const RULES: Rule[] = [
       explanation: 'Звернення d[ключ] працює лише тоді, коли такий ключ у словнику є.',
       hint: 'Перевір ключ через if ключ in d або скористайся d.get(ключ).'
     })
+  },
+  {
+    id: 'unexpected-keyword',
+    type: 'TypeError',
+    matches: (error) => /unexpected keyword argument/.test(error.message),
+    build: (error) => {
+      const match = /(\w+)\(\) got an unexpected keyword argument '(.+?)'/.exec(error.message);
+      return {
+        title: `${match?.[1] ?? 'Ця функція'} не знає слова ${match?.[2] ?? ''}`,
+        explanation: 'У дужках є назва зі знаком =, якої ця функція не чекає.',
+        hint: 'Перевір написання: наприклад, у print() є sep і end.'
+      };
+    }
+  },
+  {
+    id: 'unsupported-operands',
+    type: 'TypeError',
+    matches: (error) => operands(error.message) !== null,
+    build: (error) => {
+      const { sign, left, right } = operands(error.message)!;
+      const none = left === 'NoneType' || right === 'NoneType';
+      return {
+        title: 'З такими значеннями ця дія не працює',
+        explanation: `Біля знака ${sign} стоять ${describeType(left)} і ${describeType(right)}.`,
+        hint: none
+          ? 'None з’являється, коли функція нічого не повернула. Перевір, чи є в ній return.'
+          : 'Щоб рахувати, обидва значення мають бути числами: перетвори текст через int(...) або float(...).'
+      };
+    }
+  },
+  {
+    id: 'compare-types',
+    type: 'TypeError',
+    matches: (error) => compared(error.message) !== null,
+    build: (error) => {
+      const pair = compared(error.message)!;
+      return {
+        title: 'Різні типи не порівнюються',
+        explanation: `Python не знає, що більше: ${describeType(pair.left)} чи ${describeType(pair.right)}.`,
+        hint: 'Зроби обидва значення одного типу, наприклад числами: int(...).'
+      };
+    }
+  },
+  {
+    id: 'number-expected',
+    type: 'TypeError',
+    matches: (error) => /bad operand type for|a float is required|an integer is required|delay must be/.test(error.message),
+    build: () => ({
+      title: 'Тут потрібне число',
+      explanation: 'Ця команда працює лише з числами, а отримала щось інше.',
+      hint: 'Якщо це текст із цифрами, перетвори його: int(...) або float(...).'
+    })
+  },
+  {
+    id: 'whole-number-expected',
+    type: 'TypeError',
+    matches: (error) => /(cannot|can't) be interpreted as an (integer|index)/.test(error.message),
+    build: (error) => ({
+      title: 'Тут потрібне ціле число',
+      explanation: `Ця команда рахує цілими числами, а отримала ${describeType(/'(.+?)' object/.exec(error.message)?.[1])}.`,
+      hint: 'Перетвори значення: int(...). Щоб поділити націло, є знак //.'
+    })
+  },
+  {
+    id: 'list-plus-other',
+    type: 'TypeError',
+    matches: (error) => /can only concatenate (list|tuple)/.test(error.message),
+    build: () => ({
+      title: 'До списку додається лише список',
+      explanation: 'Знак + склеює два списки, а тут другий доданок — не список.',
+      hint: 'Щоб додати один елемент, скористайся append(...).'
+    })
+  },
+  {
+    id: 'not-indexable',
+    type: 'TypeError',
+    matches: (error) => /does not support indexing/.test(error.message),
+    build: (error) => ({
+      title: 'Тут немає елементів за номером',
+      explanation: `Квадратні дужки беруть елемент рядка, списку або словника, а тут ${describeType(
+        /'(.+?)' does not/.exec(error.message)?.[1]
+      )}.`,
+      hint: 'Перевір, що саме лежить у змінній — можливо, там не те, що ти очікуєш.'
+    })
+  },
+  {
+    id: 'not-changeable',
+    type: 'TypeError',
+    matches: (error) => /does not support item assignment/.test(error.message),
+    build: (error) =>
+      /'str'/.test(error.message)
+        ? {
+            title: 'Один символ у рядку не замінити',
+            explanation: 'Рядок не змінюється частинами — можна лише створити новий.',
+            hint: 'Склади новий рядок із частин або скористайся replace(...).'
+          }
+        : {
+            title: 'Це значення не змінюється частинами',
+            explanation: 'Замінити елемент за номером можна в списку або словнику.',
+            hint: 'Якщо значення мають змінюватися, збережи їх у списку: [ ].'
+          }
+  },
+  {
+    id: 'index-not-integer',
+    type: 'TypeError',
+    matches: (error) => /indices must be integers/.test(error.message),
+    build: () => ({
+      title: 'Номер елемента — ціле число',
+      explanation: 'У квадратних дужках після списку або рядка стоїть номер елемента, а тут щось інше.',
+      hint: 'Якщо номер введено з клавіатури, перетвори його: int(...).'
+    })
+  },
+  {
+    id: 'not-iterable',
+    type: 'TypeError',
+    matches: (error) => /is not iterable/.test(error.message),
+    build: (error) => {
+      const type = /'(.+?)' object/.exec(error.message)?.[1];
+      return {
+        title: 'Тут нема чого перебирати',
+        explanation: `Перебирати можна рядок, список або range(), а тут ${describeType(type)}.`,
+        hint:
+          type === 'int'
+            ? 'Щоб повторити щось n разів, напиши for i in range(n).'
+            : 'Перевір, що саме лежить у змінній — можливо, там не те, що ти очікуєш.'
+      };
+    }
+  },
+  {
+    id: 'convert-other',
+    type: 'TypeError',
+    matches: (error) => /(int|float)\(\) argument must be/.test(error.message),
+    build: (error) => ({
+      title: 'Це не перетворити на число',
+      explanation: `${/^(int|float)/.exec(error.message)?.[1] ?? 'int'}() перетворює текст із цифр або інше число, а тут щось інше.`,
+      hint: 'Якщо це список, перетворюй його елементи по одному.'
+    })
+  },
+  {
+    id: 'join-not-text',
+    type: 'TypeError',
+    matches: (error) => /sequence item \d+: expected str/.test(error.message),
+    build: () => ({
+      title: 'join() склеює лише тексти',
+      explanation: 'У списку є елемент, який не є текстом.',
+      hint: 'Перетвори елементи на текст через str(...), перш ніж склеювати.'
+    })
+  },
+  {
+    id: 'text-expected',
+    type: 'TypeError',
+    matches: (error) => /requires string as left operand|a str instance is required/.test(error.message),
+    build: () => ({
+      title: 'Тут потрібен текст',
+      explanation: 'У тексті можна шукати лише інший текст, а тут стоїть щось інше.',
+      hint: 'Візьми значення в лапки або перетвори його: str(...).'
+    })
+  },
+  {
+    id: 'unhashable',
+    type: 'TypeError',
+    matches: (error) => /unhashable type/.test(error.message),
+    build: () => ({
+      title: 'Список не може бути ключем',
+      explanation: 'Ключем словника або елементом множини буває лише те, що не змінюється: число, текст, кортеж.',
+      hint: 'Заміни [ ] на ( ) або візьми інше значення за ключ.'
+    })
+  },
+  {
+    id: 'unpack-count',
+    type: 'ValueError',
+    matches: (error) => /values to unpack/.test(error.message),
+    build: (_error, { code }) => ({
+      title: 'Змінних і значень не порівну',
+      explanation: 'Зліва від = стоїть одна кількість змінних, а справа — інша кількість значень.',
+      hint: /\.split\s*\(/.test(code)
+        ? 'split() ділить рядок за пробілами. Перевір, чи введено стільки слів, скільки змінних.'
+        : 'Порахуй їх: на кожну змінну має бути одне значення.'
+    })
+  },
+  {
+    id: 'not-found-in',
+    type: 'ValueError',
+    matches: (error) => /not in list|not in tuple|substring not found/.test(error.message),
+    build: () => ({
+      title: 'Такого тут немає',
+      explanation: 'Ти шукаєш або вилучаєш те, чого в цьому списку чи рядку немає.',
+      hint: 'Спершу перевір через if ... in ...'
+    })
+  },
+  {
+    id: 'empty-sequence',
+    type: 'ValueError',
+    matches: (error) => /empty sequence/.test(error.message),
+    build: () => ({
+      title: 'Список порожній',
+      explanation: 'У порожньому списку немає ні найбільшого, ні найменшого елемента.',
+      hint: 'Перевір, чи встиг список наповнитися, перш ніж викликати цю команду.'
+    })
+  },
+  {
+    id: 'math-domain',
+    type: 'ValueError',
+    matches: (error) => /math domain error/.test(error.message),
+    build: () => ({
+      title: 'Для такого числа відповіді немає',
+      explanation: 'Математична команда отримала число, з яким не працює, — наприклад, корінь із від’ємного.',
+      hint: 'Перевір число через if, перш ніж рахувати.'
+    })
+  },
+  {
+    id: 'endless-recursion',
+    type: 'RecursionError',
+    matches: () => true,
+    build: () => ({
+      title: 'Функція викликає себе без кінця',
+      explanation: 'Кожен виклик починає ще один такий самий, і вони ніколи не закінчуються.',
+      hint: 'Додай на початку функції if з return — випадок, коли викликати себе вже не треба.'
+    })
+  },
+  // Not Python's own errors: the browser refusing a string or a list of that size.
+  {
+    id: 'too-many-decimals',
+    type: 'RangeError',
+    matches: (error) => /digits/.test(error.message),
+    build: () => ({
+      title: 'Забагато знаків після крапки',
+      explanation: 'Стільки знаків показати не можна — найбільше 100.',
+      hint: 'Зазвичай вистачає двох: f"{x:.2f}".'
+    })
+  },
+  {
+    id: 'too-big',
+    type: 'RangeError',
+    matches: () => true,
+    build: () => tooBig()
+  },
+  {
+    id: 'too-big',
+    type: 'OverflowError',
+    matches: () => true,
+    build: () => tooBig()
+  },
+  {
+    id: 'too-big',
+    type: 'MemoryError',
+    matches: () => true,
+    build: () => tooBig()
+  },
+  {
+    id: 'no-files',
+    type: '*',
+    matches: (error) => /File not found/.test(error.message),
+    build: () => ({
+      title: 'Файлів тут немає',
+      explanation: 'Програма працює у браузері й не бачить файлів на комп’ютері.',
+      hint: 'Прочитай дані через input() або запиши їх просто в програмі.'
+    })
+  },
+  {
+    id: 'assert-failed',
+    type: 'AssertionError',
+    matches: () => true,
+    build: () => ({
+      title: 'Умова в assert не виконалася',
+      explanation: 'assert зупиняє програму, коли його умова хибна.',
+      hint: 'Подивись, які значення стоять у цій умові: виведи їх через print().'
+    })
+  },
+  {
+    id: 'exit-called',
+    type: 'SystemExit',
+    matches: () => true,
+    build: () => ({
+      title: 'Програму закінчила команда exit()',
+      explanation: 'Усе, що написано після неї, не виконується.',
+      hint: 'У цьому завданні вона не потрібна: програма закінчиться сама після останнього рядка.'
+    })
+  },
+  // The program's own raise. Last: anything with a known cause is explained by its cause.
+  {
+    id: 'raised-by-program',
+    type: '*',
+    matches: (error, { code }) => /^\s*raise\b/.test(lineAt(code, error.line) ?? ''),
+    build: () => ({
+      title: 'Програму зупинила команда raise',
+      explanation: 'Вона сама повідомляє, що далі виконувати не можна.',
+      hint: 'Перевір умову перед raise або оброби це через try / except.'
+    })
   }
 ];
+
+function tooBig() {
+  return {
+    title: 'Вийшло надто велике значення',
+    explanation: 'Число, рядок або список виросли більше, ніж може вмістити браузер.',
+    hint: 'Перевір, скільки разів виконується цикл і які числа стоять біля * та **.'
+  };
+}
 
 const TYPE_NAMES: Record<string, string> = {
   str: 'текст',

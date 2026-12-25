@@ -459,6 +459,8 @@ interface PythonRunner {
   // Parse only, nothing executes: file delivery's upload linter reads the tree first.
   // The tree is engine-neutral and CPython-`ast`-shaped (PyAstNode), not Skulpt's.
   parse(code: string): Promise<ParseResult>;
+  // Stops the run in progress, one waiting in input() included; it resolves with stopReason 'user'.
+  cancel(): void;
   // warmUp() and run() reject only when the engine itself is gone; the next call starts a new one.
 }
 
@@ -467,7 +469,8 @@ interface RunResult {
   error: PyError | null;     // { type, message, line, col }
   drawing: Segment[];        // turtle output, empty when unused
   grid: GridRun | null;       // the robot's steps, bumps, reachedGoal; null when unused
-  timedOut: boolean;
+  timedOut: boolean;          // did not finish — stopped, for the reason below
+  stopReason: 'time' | 'frozen' | 'output' | 'drawing' | 'user' | null;  // set exactly when timedOut is
   inputsConsumed: number;
   vars: Record<string, PyValue>;        // module globals after the run — powers var_equals
   exprResults: Record<string, boolean>; // opts.exprs, keyed by their own text — powers expr
@@ -483,7 +486,24 @@ are what make `input()`, `time.sleep`, and cooperative timeout handling possible
 inside a Worker over `postMessage` — no `SharedArrayBuffer`, so no COOP/COEP headers on Vercel.
 
 `Sk.execLimit` is wall-clock. It must be **paused while waiting for input**, or a slow typist
-gets "your program stopped responding". Same for `time.sleep`.
+gets "your program stopped responding". `time.sleep` does count: a program may not sleep past
+its limit.
+
+**A run always ends.** Three things stop a program, and each says which it was (`stopReason`), so
+the student is told what happened rather than "too long" for everything:
+
+- **Its own limits, inside the Worker.** `Sk.execLimit` for time, and caps on what it may print
+  and draw (`lib/runner/limits.ts`: 100 000 characters, 20 000 turtle marks). A program that never
+  stops printing used to hand the page a megabyte of text, and an endless turtle loop 700 000
+  segments, which froze or crashed the tab after the program itself had ended. What was produced
+  up to the cap is kept and shown.
+- **A watchdog on the page** (`skulpt-runner.ts`). `execLimit` is checked between the program's
+  steps, so one step that never ends — `10 ** 10 ** 10`, `[0] * 10 ** 10` — is out of its reach.
+  1.5 s past the limit, not counting `input()`, the page pings the Worker and half a second later
+  ends it: no answer means `frozen`, an answer means it was only asleep in `time.sleep` (`time`).
+  What had been printed is kept, because every chunk is posted as it is printed.
+- **The student.** «Зупинити» takes the place of Run once a program has run for half a second,
+  including while it waits in `input()`. A stopped Check judges nothing and uses no attempt.
 
 Module stubs live in `lib/runner/modules/`, alongside `str-unicode.ts`, which patches Skulpt's
 ASCII-only `str` letter/case methods at load. `turtle` and `random` are replaced (see below);
@@ -698,8 +718,11 @@ This layer is the highest-value part of the product for the target audience and 
 decays silently — every unmatched error reaching a student as raw text is a dropout risk. Log
 unmatched errors so the rule base grows from real classroom data.
 
-Timeouts are not errors in the student's eyes and must not be phrased as one: the message says
-the program did not finish and points at loops, without blame.
+A program that was stopped is not an error in the student's eyes and must not be phrased as one:
+`humanizeStop(stopReason)` says what happened and where to look, without blame.
+
+A rule is tested by running the mistake itself through Skulpt (`humanize.test.ts`), so a pattern
+written from memory of CPython's wording fails the test instead of never firing in class.
 
 ## Cheating and Trust
 
@@ -916,6 +939,19 @@ page. Navigate by clicking, or with `new URL(path, page.url())`, as `tests/e2e/m
 `TypeError: cannot concatenate 'str' and 'int' objects`, where CPython 3 says `can only
 concatenate str (not "int") to str`. No shared substring, so the rules in `lib/errors/` match
 Skulpt's wording. A future engine swap invalidates the whole rule base, not just its edges.
+
+**A browser's own error arrives as Skulpt's `ExternalError`.** `"a" * 2 ** 30` or `"{:.200f}"`
+fail inside JavaScript, and Skulpt wraps that as `ExternalError: RangeError: Invalid string
+length`. `lib/runner/describe-error.ts` unwraps it, so a rule matches on `RangeError`; some of
+Skulpt's own `TypeError`s (`abs("a")`) come the same way.
+
+**A program's `except:` catches Skulpt's `TimeLimitError` too.** Throwing it once is not enough to
+stop `while True: try: print() except: pass`. Whoever throws it also sets `Sk.execStart` to the
+past, so the next loop step throws again outside the `try`, and records the reason in a flag
+instead of reading it from the exception that finally arrives.
+
+**`Math.min(...array)` overflows the stack on a long array.** Around 120 000 arguments in Chromium.
+Measuring a drawing goes through `boundingBox` in `lib/checker/geometry.ts`, which is a loop.
 
 **Skulpt reports one message for every syntax mistake.** A missing colon, a
 line that should be indented, an indent with nothing above it and an unclosed

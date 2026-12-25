@@ -13,7 +13,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CodeEditor } from '@/components/editor/CodeEditor';
 import { GridView } from '@/components/canvas/GridView';
 import { TurtleCanvas } from '@/components/canvas/TurtleCanvas';
-import { humanize, humanizeTimeout } from '@/lib/errors';
+import { humanize, humanizeStop } from '@/lib/errors';
 import { t } from '@/lib/i18n';
 import { createRunner, type GridWorld, type PythonRunner, type RunResult } from '@/lib/runner';
 import { DEFAULT_GRID_WORLD } from '@/lib/task/grid';
@@ -444,7 +444,7 @@ export function FixDraftEditor({ task, initialReferenceCode }: FixDraftEditorPro
             {result.error && (
               <p className="text-sm text-attention">{humanize(result.error, referenceCode).explanation}</p>
             )}
-            {result.timedOut && <p className="text-sm text-attention">{humanizeTimeout().explanation}</p>}
+            {result.timedOut && <p className="text-sm text-attention">{humanizeStop(result.stopReason).explanation}</p>}
           </div>
         ))}
       </section>
@@ -476,7 +476,7 @@ export function FixDraftEditor({ task, initialReferenceCode }: FixDraftEditorPro
           </div>
         )}
         {brokenRun?.error && <p className="text-sm text-ink-muted">{humanize(brokenRun.error, broken).explanation}</p>}
-        {brokenRun?.timedOut && <p className="text-sm text-ink-muted">{humanizeTimeout().explanation}</p>}
+        {brokenRun?.timedOut && <p className="text-sm text-ink-muted">{humanizeStop(brokenRun.stopReason).explanation}</p>}
       </section>
 
       <section className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-5">

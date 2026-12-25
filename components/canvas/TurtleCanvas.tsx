@@ -9,6 +9,7 @@
  * Flat 2D canvas, no library. The classroom machine has integrated graphics.
  */
 import { useEffect, useRef } from 'react';
+import { boundingBox } from '@/lib/checker';
 import type { Segment } from '@/lib/runner';
 import { useTheme } from '@/lib/theme-client';
 
@@ -27,12 +28,6 @@ interface TurtleCanvasProps {
 }
 
 const PADDING = 20;
-
-function bounds(segments: Segment[]): [number, number, number, number] {
-  const xs = segments.flatMap((s) => [s.x1, s.x2]);
-  const ys = segments.flatMap((s) => [s.y1, s.y2]);
-  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
-}
 
 export function TurtleCanvas({
   drawing,
@@ -63,7 +58,7 @@ export function TurtleCanvas({
     if (all.length === 0) return;
 
     // Both drawings share one transform, or the comparison would lie.
-    const [minX, minY, maxX, maxY] = bounds(all);
+    const [minX, minY, maxX, maxY] = boundingBox(all);
     const spanX = Math.max(1, maxX - minX);
     const spanY = Math.max(1, maxY - minY);
     const scale = Math.min((width - 2 * PADDING) / spanX, (height - 2 * PADDING) / spanY);

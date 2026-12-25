@@ -16,7 +16,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CodeEditor } from '@/components/editor/CodeEditor';
 import { GridView } from '@/components/canvas/GridView';
 import { TurtleCanvas } from '@/components/canvas/TurtleCanvas';
-import { humanize, humanizeTimeout } from '@/lib/errors';
+import { humanize, humanizeStop } from '@/lib/errors';
 import { t } from '@/lib/i18n';
 import { createRunner, type GridWorld, type PythonRunner, type RunResult } from '@/lib/runner';
 import { DEFAULT_GRID_WORLD, isValidGridWorld } from '@/lib/task/grid';
@@ -441,7 +441,7 @@ export function DraftTaskEditor({ task, initialReferenceCode }: DraftTaskEditorP
             {result.error && (
               <p className="text-sm text-attention">{humanize(result.error, referenceCode).explanation}</p>
             )}
-            {result.timedOut && <p className="text-sm text-attention">{humanizeTimeout().explanation}</p>}
+            {result.timedOut && <p className="text-sm text-attention">{humanizeStop(result.stopReason).explanation}</p>}
           </div>
         ))}
 

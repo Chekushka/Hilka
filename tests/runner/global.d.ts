@@ -17,6 +17,7 @@ declare global {
       runInteractive(code: string, answers: string[], delayMs: number): Promise<RunResult>;
       inputLines(code: string, answers: string[]): Promise<(number | null)[]>;
       parse(code: string): Promise<ParseResult>;
+      cancel(): void;
     };
   }
 }

@@ -10,23 +10,25 @@
 import type { Segment } from '@/lib/runner';
 import type { ShapeNormalization } from './types';
 
-export interface Point {
-  x: number;
-  y: number;
-}
-
 const DEFAULT_TOLERANCE = 1;
+
+/** Above this, `shapesMatch` tries equal directions only once. Far more than any task in the curriculum draws. */
+const MANY_SEGMENTS = 1000;
 
 function roundTo(value: number, tolerance: number): number {
   return Math.round(value / tolerance) * tolerance;
 }
 
-/** A segment as a canonical string, so a set comparison is a string comparison. */
-function key(x1: number, y1: number, x2: number, y2: number, tolerance: number): string {
+/**
+ * A segment as a canonical string, so a set comparison is a string comparison.
+ * Null for a zero-length one: a pen that moved nowhere is not a line.
+ */
+function key(x1: number, y1: number, x2: number, y2: number, tolerance: number): string | null {
   const ax = roundTo(x1, tolerance);
   const ay = roundTo(y1, tolerance);
   const bx = roundTo(x2, tolerance);
   const by = roundTo(y2, tolerance);
+  if (ax === bx && ay === by) return null;
   const forward = ax < bx || (ax === bx && ay <= by);
   return forward ? `${ax},${ay}|${bx},${by}` : `${bx},${by}|${ax},${ay}`;
 }
@@ -34,13 +36,8 @@ function key(x1: number, y1: number, x2: number, y2: number, tolerance: number):
 export function normalizeSegments(segments: Segment[], tolerance = DEFAULT_TOLERANCE): string[] {
   const seen = new Set<string>();
   for (const s of segments) {
-    if (
-      roundTo(s.x1, tolerance) === roundTo(s.x2, tolerance) &&
-      roundTo(s.y1, tolerance) === roundTo(s.y2, tolerance)
-    ) {
-      continue; // zero-length: a pen that moved nowhere is not a line
-    }
-    seen.add(key(s.x1, s.y1, s.x2, s.y2, tolerance));
+    const k = key(s.x1, s.y1, s.x2, s.y2, tolerance);
+    if (k !== null) seen.add(k);
   }
   return [...seen].sort();
 }
@@ -58,29 +55,21 @@ export function boundingBox(segments: Segment[]): [number, number, number, numbe
   if (segments.length === 0) {
     return [0, 0, 0, 0];
   }
-  const xs = segments.flatMap((s) => [s.x1, s.x2]);
-  const ys = segments.flatMap((s) => [s.y1, s.y2]);
-  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
-}
-
-function transform(segments: Segment[], angle: number, scale: number, dx: number, dy: number): Segment[] {
-  const cos = Math.cos(angle);
-  const sin = Math.sin(angle);
-  const move = (x: number, y: number): Point => ({
-    x: (x * cos - y * sin) * scale + dx,
-    y: (x * sin + y * cos) * scale + dy
-  });
-  return segments.map((s) => {
-    const a = move(s.x1, s.y1);
-    const b = move(s.x2, s.y2);
-    return { ...s, x1: a.x, y1: a.y, x2: b.x, y2: b.y };
-  });
+  // A loop, not Math.min(...xs): spreading a very long drawing overflows the stack.
+  let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const s of segments) {
+    minX = Math.min(minX, s.x1, s.x2);
+    minY = Math.min(minY, s.y1, s.y2);
+    maxX = Math.max(maxX, s.x1, s.x2);
+    maxY = Math.max(maxY, s.y1, s.y2);
+  }
+  return [minX, minY, maxX, maxY];
 }
 
 /** Shifts a drawing so its bounding box starts at the origin. */
 function translateToOrigin(segments: Segment[]): Segment[] {
   const [minX, minY] = boundingBox(segments);
-  return transform(segments, 0, 1, -minX, -minY);
+  return segments.map((s) => ({ ...s, x1: s.x1 - minX, y1: s.y1 - minY, x2: s.x2 - minX, y2: s.y2 - minY }));
 }
 
 /**
@@ -112,9 +101,11 @@ export interface ShapeCompareOptions {
  * 'translate' forgives a different starting position, 'rotate' a different
  * starting heading, 'scale' a different size. Rotation is searched rather than
  * derived: every angle that could align one of the student's segments with the
- * reference's first segment is tried. Drawings are small — grade 7 produces
- * tens of segments, not thousands — so the cost does not matter, and a
- * derived-angle shortcut would fail on shapes with symmetry.
+ * reference's first segment is tried; a derived-angle shortcut would fail on
+ * shapes with symmetry. A wrong angle is dropped at the first segment the
+ * reference does not have, and a very long drawing tries each direction once —
+ * a program may leave thousands of segments (lib/runner/limits.ts), and trying
+ * every one of them in full kept the page busy for minutes.
  */
 export function shapesMatch(
   student: Segment[],
@@ -123,9 +114,8 @@ export function shapesMatch(
 ): boolean {
   const tolerance = options.tolerance ?? DEFAULT_TOLERANCE;
   const allow = new Set(options.normalize ?? []);
-  const target = normalizeSegments(
-    allow.has('translate') ? translateToOrigin(reference) : reference,
-    tolerance
+  const target = new Set(
+    normalizeSegments(allow.has('translate') ? translateToOrigin(reference) : reference, tolerance)
   );
 
   let scale = 1;
@@ -133,12 +123,12 @@ export function shapesMatch(
     const studentLength = totalLength(student);
     const referenceLength = totalLength(reference);
     if (studentLength === 0) {
-      return target.length === 0;
+      return target.size === 0;
     }
     scale = referenceLength / studentLength;
   }
 
-  const angles: number[] = [0];
+  let angles: number[] = [0];
   if (allow.has('rotate') && reference.length > 0) {
     const referenceAngle = Math.atan2(
       reference[0].y2 - reference[0].y1,
@@ -152,17 +142,53 @@ export function shapesMatch(
     }
   }
 
-  for (const angle of angles) {
-    const moved = transform(student, angle, scale, 0, 0);
-    const candidate = normalizeSegments(
-      allow.has('translate') ? translateToOrigin(moved) : moved,
-      tolerance
-    );
-    if (candidate.length === target.length && candidate.every((k, i) => k === target[i])) {
-      return true;
+  if (student.length > MANY_SEGMENTS) {
+    angles = [...new Map(angles.map((angle) => [Math.round(angle * 1e9), angle])).values()];
+  }
+
+  return angles.some((angle) => matchesTurned(student, angle, scale, allow.has('translate'), target, tolerance));
+}
+
+/**
+ * Whether a drawing, turned and scaled (and moved to the origin), normalizes to
+ * exactly `target`. Works on bare numbers and gives up at the first segment
+ * that is not in `target`, because it runs once per direction tried.
+ */
+function matchesTurned(
+  segments: Segment[],
+  angle: number,
+  scale: number,
+  toOrigin: boolean,
+  target: Set<string>,
+  tolerance: number
+): boolean {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const moveX = (x: number, y: number) => (x * cos - y * sin) * scale;
+  const moveY = (x: number, y: number) => (x * sin + y * cos) * scale;
+  let minX = 0;
+  let minY = 0;
+  if (toOrigin && segments.length > 0) {
+    minX = minY = Infinity;
+    for (const s of segments) {
+      minX = Math.min(minX, moveX(s.x1, s.y1), moveX(s.x2, s.y2));
+      minY = Math.min(minY, moveY(s.x1, s.y1), moveY(s.x2, s.y2));
     }
   }
-  return false;
+  const seen = new Set<string>();
+  for (const s of segments) {
+    const k = key(
+      moveX(s.x1, s.y1) - minX,
+      moveY(s.x1, s.y1) - minY,
+      moveX(s.x2, s.y2) - minX,
+      moveY(s.x2, s.y2) - minY,
+      tolerance
+    );
+    if (k === null) continue;
+    if (!target.has(k)) return false;
+    seen.add(k);
+  }
+  return seen.size === target.size;
 }
 
 /** Every required segment is present somewhere in the student's drawing. */

@@ -79,6 +79,17 @@ export interface PyError {
 /** A Python value simple enough to compare or send across postMessage. */
 export type PyValue = null | boolean | number | string | PyValue[] | { [key: string]: PyValue };
 
+/**
+ * Why a run was stopped before the program ended on its own.
+ *
+ * `time` — over the time limit: a loop with no way out, or a very long sleep.
+ * `frozen` — one single step never finished (a number or a list of impossible
+ *   size), so the program could not be stopped from inside.
+ * `output`, `drawing` — it printed or drew more than a run may (lib/runner/limits.ts).
+ * `user` — someone called `cancel()`.
+ */
+export type StopReason = 'time' | 'frozen' | 'output' | 'drawing' | 'user';
+
 export interface RunResult {
   stdout: string;
   error: PyError | null;
@@ -87,7 +98,10 @@ export interface RunResult {
   dots: Dot[];
   /** Null when the program never imported `robot`. */
   grid: GridRun | null;
+  /** The program did not finish: it was stopped, for whatever `stopReason` says. */
   timedOut: boolean;
+  /** Set exactly when `timedOut` is. What the run produced before the stop is kept where it can be. */
+  stopReason: StopReason | null;
   inputsConsumed: number;
   /** Execution time with input waits excluded, matching how the limit is counted. */
   elapsedMs: number;
@@ -140,7 +154,10 @@ export interface PythonRunner {
    * calling it again starts over.
    */
   warmUp(): Promise<void>;
-  /** Rejects only when the engine itself is gone — a program's own error is a result, never a rejection. */
+  /**
+   * Always settles, a program that hangs the engine included. Rejects only when
+   * the engine itself is gone — a program's own error is a result, never a rejection.
+   */
   run(code: string, options: RunOptions): Promise<RunResult>;
   /**
    * Parses without running anything — file delivery's upload linter reads
@@ -148,7 +165,11 @@ export interface PythonRunner {
    * Safe to call while a run is in flight.
    */
   parse(code: string): Promise<ParseResult>;
-  /** Kills a run in progress. The next run starts a fresh interpreter. */
+  /**
+   * Stops a run in progress, one waiting in `input()` included. The run resolves
+   * with what it had printed and `stopReason: 'user'`; the next one gets a fresh
+   * interpreter. Does nothing when no run is in progress.
+   */
   cancel(): void;
   /** Releases the worker. */
   dispose(): void;

@@ -14,7 +14,7 @@
 import { useEffect } from 'react';
 import { useGatedCheck } from './CheckGate';
 import { PassedNote, ResultFrame as Frame } from './ResultFrame';
-import { humanize, humanizeTimeout, setUnmatchedReporter } from '@/lib/errors';
+import { humanize, humanizeStop, setUnmatchedReporter } from '@/lib/errors';
 import { t } from '@/lib/i18n';
 import { notYetNote } from '@/lib/task/not-yet-note';
 import type { CheckReport } from '@/lib/checker';
@@ -51,7 +51,7 @@ export function ResultPanel({ result, report, code, onRetry }: ResultPanelProps)
   const retry = useGatedCheck(onRetry);
 
   if (result.timedOut || result.error) {
-    const human = result.timedOut ? humanizeTimeout() : humanize(result.error!, code);
+    const human = result.timedOut ? humanizeStop(result.stopReason) : humanize(result.error!, code);
     return (
       <Frame icon={result.timedOut ? '◷' : '◆'} title={human.title}>
         <p>{human.explanation}</p>
@@ -64,13 +64,15 @@ export function ResultPanel({ result, report, code, onRetry }: ResultPanelProps)
           </p>
         )}
         {human.hint && <p className="mt-2 text-ink-muted">{human.hint}</p>}
-        <button
-          type="button"
-          onClick={retry}
-          className="mt-3 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-surface"
-        >
-          {t('workspace.tryAgain')}
-        </button>
+        {result.stopReason !== 'user' && (
+          <button
+            type="button"
+            onClick={retry}
+            className="mt-3 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-surface"
+          >
+            {t('workspace.tryAgain')}
+          </button>
+        )}
       </Frame>
     );
   }

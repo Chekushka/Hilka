@@ -24,6 +24,7 @@ interface TestHooks {
   /** Runs interactively, answering in order, and returns the line each `input()` reported. */
   inputLines(code: string, answers: string[]): Promise<(number | null)[]>;
   parse(code: string): Promise<ParseResult>;
+  cancel(): void;
 }
 
 declare global {
@@ -44,6 +45,7 @@ export default function RunnerDevPage() {
     window.__runner__ = {
       run: (source, options) => runner.run(source, options),
       parse: (source) => runner.parse(source),
+      cancel: () => runner.cancel(),
       runInteractive: (source, answers, delayMs) => {
         const queue = [...answers];
         return runner.run(source, {

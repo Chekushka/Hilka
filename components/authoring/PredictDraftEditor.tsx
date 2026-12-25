@@ -10,7 +10,7 @@
 import { useRevisionPublished } from './TaskRevision';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CodeEditor } from '@/components/editor/CodeEditor';
-import { humanize, humanizeTimeout } from '@/lib/errors';
+import { humanize, humanizeStop } from '@/lib/errors';
 import { t } from '@/lib/i18n';
 import { createRunner, type PythonRunner, type RunResult } from '@/lib/runner';
 import type { Check } from '@/lib/checker';
@@ -354,7 +354,7 @@ export function PredictDraftEditor({ task }: PredictDraftEditorProps) {
         )}
 
         {run?.error && <p className="text-sm text-attention">{humanize(run.error, code).explanation}</p>}
-        {run?.timedOut && <p className="text-sm text-attention">{humanizeTimeout().explanation}</p>}
+        {run?.timedOut && <p className="text-sm text-attention">{humanizeStop(run.stopReason).explanation}</p>}
 
         <button
           type="button"

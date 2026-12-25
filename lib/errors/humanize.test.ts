@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { humanize, humanizeTimeout } from './humanize';
+import { humanize, humanizeStop } from './humanize';
 import { unmatchedErrors } from './unmatched';
-import type { PyError } from '@/lib/runner';
+import type { PyError, StopReason } from '@/lib/runner';
+import { runInNode } from '@/lib/runner/node';
 
 /**
  * Every message string below was recorded by running the mistake through
@@ -144,16 +145,106 @@ describe('what the student is shown', () => {
   });
 
   it('phrases a timeout as not finishing, not as an error', () => {
-    const result = humanizeTimeout();
-    expect(result.title).toContain('не завершилася');
-    expect(`${result.title} ${result.explanation}`).not.toContain('помилк');
+    expect(humanizeStop('time').title).toContain('не завершилася');
+    const reasons: StopReason[] = ['time', 'frozen', 'output', 'drawing', 'user'];
+    for (const reason of reasons) {
+      const result = humanizeStop(reason);
+      expect(`${result.title} ${result.explanation} ${result.hint ?? ''}`.toLowerCase()).not.toContain('помилк');
+    }
   });
 
   it('falls back calmly and records the unmatched error for the rule base', () => {
     const before = unmatchedErrors().length;
-    const result = humanize(err('RecursionError', 'maximum recursion depth exceeded'), 'f()');
+    const result = humanize(err('InternalError', 'something nobody has seen'), 'f()');
     expect(result.ruleId).toBe('fallback');
-    expect(result.explanation).not.toContain('recursion');
+    expect(result.explanation).not.toContain('something');
     expect(unmatchedErrors().length).toBe(before + 1);
+  });
+});
+
+/**
+ * The mistake itself, run through the real engine: a rule whose pattern does
+ * not match Skulpt's wording fails here, not in class.
+ */
+describe('mistakes run through Skulpt', () => {
+  const cases: [ruleId: string, code: string][] = [
+    ['input-arithmetic', 'x = input()\nprint(x + 1)'],
+    ['input-math', 'x = input()\nprint(x - 1)'],
+    ['input-math', 'x = input()\nprint(x / 2)'],
+    ['input-math', 'x = input()\nprint(x * 1.5)'],
+    ['input-math', 'x = input()\nprint(x ** 2)'],
+    ['input-math', 'total = 0\ntotal += input()'],
+    ['input-math', 'n = input()\nfor i in range(n):\n    print(i)'],
+    ['input-comparison', 'x = input()\nif x > 5:\n    print(x)'],
+    ['variable-before-value', 'x = 1\ndef f():\n    x = x + 1\nf()'],
+    ['syntax-foreign-character', 'х = 5\nprint(5)'],
+    ['syntax-foreign-character', 'print(“привіт”)'],
+    ['syntax-uneven-indent', 'if True:\n    x = 1\n  y = 2'],
+    ['multiply-by-fraction', 'print("а" * 1.5)'],
+    ['argument-count', 'def f(a):\n    pass\nf()'],
+    ['argument-count', 'def f(a):\n    pass\nf(1, 2)'],
+    ['argument-count', 'x = []\nx.append(1, 2)'],
+    ['argument-count', 'len()'],
+    ['unexpected-keyword', 'print("a", ends="")'],
+    ['unsupported-operands', 'print("a" - "b")'],
+    ['unsupported-operands', 'x = None\nprint(x + 1)'],
+    ['compare-types', 'print("a" < 1)'],
+    ['number-expected', 'print(abs("a"))'],
+    ['number-expected', 'print(-"a")'],
+    ['number-expected', 'print(round("a"))'],
+    ['whole-number-expected', 'for i in range(2.5):\n    pass'],
+    ['whole-number-expected', 'for i in range("5"):\n    pass'],
+    ['list-plus-other', 'x = [1] + 2'],
+    ['not-indexable', 'x = 5\nprint(x[0])'],
+    ['not-changeable', 's = "ab"\ns[0] = "c"'],
+    ['not-changeable', 's = (1, 2)\ns[0] = 3'],
+    ['index-not-integer', 'x = [1]\nprint(x["a"])'],
+    ['not-iterable', 'for i in 5:\n    pass'],
+    ['convert-other', 'int([1])'],
+    ['convert-other', 'float(None)'],
+    ['join-not-text', 'print(",".join([1, 2]))'],
+    ['text-expected', 'print(1 in "abc")'],
+    ['unhashable', 'd = {[1]: 2}'],
+    ['unpack-count', 'a, b = 1, 2, 3'],
+    ['unpack-count', 'a, b = input().split()'],
+    ['not-found-in', '[1].remove(2)'],
+    ['not-found-in', '"abc".index("z")'],
+    ['empty-sequence', 'max([])'],
+    ['math-domain', 'import math\nmath.sqrt(-1)'],
+    ['endless-recursion', 'def f(n):\n    return n * f(n - 1)\nprint(f(5))'],
+    ['too-many-decimals', 'print("{:.200f}".format(1.5))'],
+    ['too-big', 'print("a".rjust(10 ** 10))'],
+    ['too-big', 'import math\nprint(math.exp(1000))'],
+    ['no-files', 'open("a.txt")'],
+    ['assert-failed', 'assert 1 == 2'],
+    ['exit-called', 'exit()'],
+    ['raised-by-program', 'raise ValueError("стоп")'],
+    ['raised-by-program', 'x = 1\nif x:\n    raise Exception("стоп")'],
+    // Still explained by their own cause, not by the wider rules above.
+    ['concatenate-types', 'x = "a" + None'],
+    ['int-of-text', 'int("")'],
+    ['module-attribute', 'import math\nmath.sqr(4)'],
+    ['divide-by-zero', 'print(5 % 0)'],
+    ['syntax-missing-colon', 'if 1 == 1\n    print("так")'],
+    ['syntax-generic', 'x = = 5']
+  ];
+
+  it.each(cases)('%s: %j', async (ruleId, code) => {
+    const { pyError } = await runInNode(code, ['7']);
+    expect(pyError).not.toBeNull();
+    const result = humanize(pyError!, code);
+    expect(result.ruleId).toBe(ruleId);
+    const shown = `${result.title} ${result.explanation} ${result.hint ?? ''}`;
+    expect(shown).not.toMatch(/undefined|NoneType|TypeError|ValueError(?!,)|RangeError|\$rw\$/);
+    expect(shown.toLowerCase()).not.toContain('помилк');
+  });
+
+  it('points at def only for a function the program defines', async () => {
+    const own = 'def f(a):\n    pass\nf()';
+    const builtin = 'len()';
+    const hintFor = async (code: string) => humanize((await runInNode(code)).pyError!, code).hint;
+    expect(await hintFor(own)).toContain('def');
+    expect(await hintFor(builtin)).not.toContain('def');
+    expect(await hintFor(builtin)).toContain('len');
   });
 });

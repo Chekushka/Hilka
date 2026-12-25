@@ -55,7 +55,7 @@ export function FillTaskView({ task, onSubmitAttempt, hintsEnabled = true, next,
   const values = bank ? placementValues(placement, bank) : typed;
   const world = gridWorldOf(task);
   const runnable = useMemo(() => ({ ...task, grid: world }), [task, world]);
-  const { engine, busy, result, report, target, pendingInput, run, check, submitInput, retryEngine } = useTaskRunner(runnable);
+  const { engine, busy, result, report, target, pendingInput, run, check, stop, submitInput, retryEngine } = useTaskRunner(runnable);
 
   const hintsUsedRef = useRef(0);
   const openedAtRef = useRef(0);
@@ -115,6 +115,7 @@ export function FillTaskView({ task, onSubmitAttempt, hintsEnabled = true, next,
               disabled={disabled}
               passed={report?.passed}
               onRun={() => run(code)}
+              onStop={stop}
               onCheck={retry}
             />
           }
