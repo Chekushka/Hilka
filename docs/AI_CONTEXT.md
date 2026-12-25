@@ -167,6 +167,7 @@ sessions
   checks_session_id uuid | null,          -- a class check: the homework it checks
   task_ids uuid[], improvement_task_ids uuid[],
   time_limit_s int | null, hints_enabled bool,
+  student_starts jsonb,   -- {[roster id]: ISO time}: when each student's time began (time limit only)
   shuffle bool, pool_size int | null,      -- each student gets pool_size of task_ids
   task_pools jsonb,                        -- [{ key: task type, size, taskIds }]: separate pools, each drawn
                                            --   on its own ("15 of the quiz tasks, 3 of the code tasks");
@@ -193,7 +194,8 @@ attempts
   submitted_answer jsonb, passed bool,
   score numeric, hints_used int, duration_ms int,
   flags jsonb,            -- {sourceHash} on file tasks; {activity: {edits, largestPasteChars,
-                          --   largestPasteLines}} on homework (counts only)
+                          --   largestPasteLines}} on homework (counts only); {arrivedAfterS} on one
+                          --   that a lost connection kept past the end of the time
   device_id text,         -- random per-browser id from a cookie; not a fingerprint
   voided_at,              -- set when a teacher cancels one device's attempts
   created_at
@@ -330,19 +332,22 @@ image host, a script, an API called from the browser) must be added to the polic
 
 ## Unsent attempts
 
-The room shows a Check's result from the browser's own checker, before the server has the attempt.
-So every attempt goes through an outbox (`lib/session/outbox.ts`, pure; browser side
+The room shows a program's result from the browser's own checker, before the server has the
+attempt; a quiz, a prediction and a parsons answer wait for the server's verdict, which comes back
+through the same outbox ("Cheating and Trust"). So every attempt goes through an outbox (`lib/session/outbox.ts`, pure; browser side
 `use-attempt-outbox.ts`) that keeps it in `sessionStorage` until the server has answered for it,
 and sends it again after a lost connection, a timeout or a 5xx.
 
 - **Sent twice, stored once.** The browser mints the attempt's uuid and it becomes the row's id.
   `POST /api/attempts` answers 200 for one it already has, 201 for a new one.
-- **Only this app's own answer is final** (`outcomeOf`): `stored`, 409 `no_checks_left`, 403
-  `invalid_session`, 400 `invalid_body`, 413. A school proxy's 200 or 403 page is not an answer.
+- **Only this app's own answer is final** (`outcomeOf`): `stored`, 409 `no_checks_left`,
+  `task_changed` or `time_up`, 403 `invalid_session`, 400 `invalid_body`, 413. A school proxy's 200 or 403 page is not an answer.
 - **Order holds per task**, since a graded task counts its first attempt; one stuck task does not
   hold up the others.
 - **The student is told** by `SaveStatus` from the first failed send, never about one still on
-  its way. An unsent Check counts as used, also after a reload (`own-attempts.ts`).
+  its way. An unsent Check counts as used, also after a reload (`own-attempts.ts`). One with no
+  verdict yet is neither a pass nor a miss: the task says it is waiting, its answer cannot be
+  changed, and the student can work on another.
 - **The server dates the attempt when it arrives.** Homework handed in offline before the deadline
   and stored after it counts as late: the browser's clock cannot be trusted with that. The student
   card shows the time; the teacher decides.
@@ -726,8 +731,27 @@ written from memory of CPython's wording fails the test instead of never firing 
 
 ## Cheating and Trust
 
-The client-side checker means a student with devtools can mark any task passed. Accepted for
-v1, mitigated rather than solved:
+**In a session the server judges what needs no Python** — `quiz`, `predict`, `parsons`
+(`lib/task/judge.ts`, the same evaluator, in `POST /api/attempts`). The browser sends only what the
+student chose and gets the verdict and the check messages back. It never holds the answer:
+`withoutAnswer` leaves out the checks and a prediction's computed output, and a parsons program's
+lines go out sorted by their text, numbered by that order (`parsonsBank`), because the author's
+numbering *is* the answer. The server turns bank numbers back into the author's before storing, so
+everything the teacher sees reads as before. What a task is judged on (`lib/task/criteria.ts`) is
+worked out on the server for the same reason. Only the published version can be judged, so an
+answer to a replaced one is `task_changed`: no try is used and the room loads the new version.
+Practice keeps judging in the browser with the full task: nothing there is graded, and any answer
+can be tried until it passes. So a published task used in a test can be met in practice first.
+
+**The server keeps the time limit** (`lib/session/time-limit.ts`). A student's clock starts when the
+server first hands them a task, not when they pick a name, so a wrong name picked by mistake costs
+nobody anything; `sessions.student_starts` holds it, so a new tab or browser does not restart it.
+After the end no task is given and no Check taken, except one handed in on time and kept back by
+the connection: up to 15 minutes, on the browser's word, and marked on the student card. The
+teacher can give a student the whole time again there; opening a closed lesson again does it for all.
+
+For the tasks that run Python the checker is still the browser's, so a student with devtools can
+mark one passed. Mitigated rather than solved:
 
 1. **Parameterized variants.** `tasks.params` defines placeholder ranges; concrete values are
    derived from `seed = hash(session_id + seed_key + task_id)` (`lib/seed/`), where the seed key
@@ -753,7 +777,7 @@ v1, mitigated rather than solved:
    the teacher as facts (docs/HOMEWORK.md, section 5a). The teacher decides. The system never
    accuses anyone.
 
-Devtools tampering is now detectable, not prevented: the teacher's re-check re-runs every stored
+Devtools tampering with a program's result is detectable, not prevented: the teacher's re-check re-runs every stored
 passed answer in the teacher's browser through the same `lib/task/check-code.ts` the room uses,
 and lists any that does not pass (docs/HOMEWORK.md, section 5a). The intended full fix is still a
 serverless function re-running the declarative checks on final submission (cold start 2–4 s is
@@ -949,6 +973,10 @@ Skulpt's own `TypeError`s (`abs("a")`) come the same way.
 stop `while True: try: print() except: pass`. Whoever throws it also sets `Sk.execStart` to the
 past, so the next loop step throws again outside the `try`, and records the reason in a flag
 instead of reading it from the exception that finally arrives.
+
+**A key press that opens a dialog also presses the button it focuses.** Enter in the prediction
+field opens the confirm question, which focuses «Ні»; without `preventDefault` on the keydown the
+browser then activates that button and the question closes before anyone sees it.
 
 **`Math.min(...array)` overflows the stack on a long array.** Around 120 000 arguments in Chromium.
 Measuring a drawing goes through `boundingBox` in `lib/checker/geometry.ts`, which is a loop.

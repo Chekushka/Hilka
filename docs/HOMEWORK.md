@@ -17,8 +17,8 @@ protection.
 ## Why a classroom session is not enough at home
 
 A session was designed for 45 minutes with the teacher watching. Read against a three-day window
-at home, five things in the code stopped holding (as found before step 1; the first, second,
-fourth and fifth are now fixed for every session, sections 1–3):
+at home, five things in the code stopped holding (as found before step 1; all are now fixed for
+every session — sections 1–3, and the time limit in AI_CONTEXT.md, "Cheating and Trust"):
 
 | What the code did | Why it is fine in class | What happens at home |
 |---|---|---|

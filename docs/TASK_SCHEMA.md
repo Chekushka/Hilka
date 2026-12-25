@@ -98,7 +98,10 @@ type Payload =
 ```
 
 `code` and `fix` execute Python. `fill` executes Python after substitution. `quiz`, `predict`
-(text/choice mode), and `parsons` do not execute anything and stay instant on weak hardware.
+(text/choice mode), and `parsons` do not execute anything and stay instant on weak hardware. In a
+session the server judges these three, and their checks are never sent to the student
+(`lib/task/judge.ts`; AI_CONTEXT.md, "Cheating and Trust"): an authored `message` is shown only
+after a failed Check. A new type that needs no Python belongs there too.
 
 `delivery: 'file'` is only meaningful on `code` and `fix` — see "File Delivery" below. It is
 invalid on `quiz`, `predict`, `parsons`, and `fill`; the authoring API rejects it there. `fill`
@@ -119,6 +122,8 @@ Notes:
   indent with Indent/Outdent buttons on the answer row, graded by `order_equals`'s
   `checkIndent`/`indents` against `payload.lines[i].indent` — the same value that already IS the
   correct answer either way (`lib/task/parsons.ts`'s `parsonsCanonicalSubmission`).
+- Two `parsons` lines that look the same are the same line: whichever copy the student takes first
+  gets the first place (`fromBankOrder`), so equal lines are never "swapped".
 - `predict.imageOptions` renders N turtle reference programs as pictures and asks which one the
   shown code produces. The author writes N short programs; the platform renders them. No
   hand-drawn assets anywhere.

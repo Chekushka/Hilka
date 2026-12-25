@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AttemptOutbox, outcomeOf, RETRY_DELAYS_MS, type OutboxEntry, type SendOutcome } from './outbox';
+import { AttemptOutbox, outcomeOf, verdictOf, RETRY_DELAYS_MS, type OutboxEntry, type SendOutcome } from './outbox';
 
 function entry(id: string, taskId = 'task-1'): OutboxEntry {
   return {
@@ -35,9 +35,9 @@ function setup(answer: (id: string) => SendOutcome | Promise<SendOutcome>, stora
   const outbox = new AttemptOutbox({
     storageKey: 'box',
     storage: () => storage,
-    send: async (attempt) => {
+    send: async ({ attempt }) => {
       sent.push(attempt.id);
-      return answer(attempt.id);
+      return { outcome: await answer(attempt.id) };
     },
     schedule: (callback, ms) => {
       const timer = { callback, ms };
@@ -59,7 +59,7 @@ describe('AttemptOutbox', () => {
   it('sends at once and keeps nothing once stored', async () => {
     const { outbox, sent, timers, storage, settle } = setup(() => 'stored');
     const settled: string[] = [];
-    outbox.onSettled(({ attempt }, outcome) => settled.push(`${attempt.id}:${outcome}`));
+    outbox.onSettled(({ attempt }, { outcome }) => settled.push(`${attempt.id}:${outcome}`));
     outbox.add(entry('a'));
     expect(storage.map.has('box')).toBe(true);
     await settle();
@@ -165,6 +165,8 @@ describe('outcomeOf', () => {
     expect(outcomeOf(201, { id: 'a' })).toBe('stored');
     expect(outcomeOf(200, { id: 'a' })).toBe('stored');
     expect(outcomeOf(409, { error: 'no_checks_left' })).toBe('refused');
+    expect(outcomeOf(409, { error: 'task_changed' })).toBe('changed');
+    expect(outcomeOf(409, { error: 'time_up' })).toBe('rejected');
     expect(outcomeOf(403, { error: 'invalid_session' })).toBe('rejected');
     expect(outcomeOf(400, { error: 'invalid_body' })).toBe('rejected');
     expect(outcomeOf(413, null)).toBe('rejected');
@@ -175,5 +177,18 @@ describe('outcomeOf', () => {
     expect(outcomeOf(403, null)).toBe('failing');
     expect(outcomeOf(429, { error: 'rate_limited' })).toBe('failing');
     expect(outcomeOf(500, null)).toBe('failing');
+  });
+});
+
+describe('verdictOf', () => {
+  it('reads the verdict and nothing that is not one', () => {
+    expect(verdictOf({ id: 'a', verdict: { passed: false, messages: ['Look again.'] } })).toEqual({
+      passed: false,
+      messages: ['Look again.']
+    });
+    expect(verdictOf({ id: 'a', verdict: { passed: true } })).toEqual({ passed: true, messages: [] });
+    expect(verdictOf({ id: 'a' })).toBeUndefined();
+    expect(verdictOf({ id: 'a', verdict: 'passed' })).toBeUndefined();
+    expect(verdictOf(null)).toBeUndefined();
   });
 });

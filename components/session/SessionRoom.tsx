@@ -27,9 +27,14 @@
  * threaded into `TaskWorkspace`, `timeLimitS` drives the countdown below, and
  * a `'graded'` session locks a task to its first Check (`'practice'` keeps
  * unlimited retries, unchanged) — resolving TASKS.md's open question of
- * whether a graded attempt is final on first submit. Time running out is
- * still enforced only in the UI; a task already submitted is enforced by
- * `POST /api/attempts` as well.
+ * whether a graded attempt is final on first submit. The server holds the
+ * student to both: it starts their clock when it hands them their first task
+ * (lib/session/time-limit.ts) and says what is left, so the room only counts down.
+ *
+ * A program is judged in this browser, so its result is on screen at once. A
+ * quiz, a prediction or a parsons answer is judged by the server
+ * (lib/task/judge.ts): its Check is used the moment it is made, and the room
+ * holds the task as waiting until the verdict comes back through the outbox.
  *
  * Homework adds: the deadline and the late rule above the list, a note that
  * every device is marked (option D — entry stays free), two fixes after a
@@ -54,14 +59,20 @@ import { t } from '@/lib/i18n';
 import { findStudent, seedKeyOf } from '@/lib/classes/roster';
 import { assignTasks } from '@/lib/seed';
 import { nextOpenTaskId } from '@/lib/session/next-task';
-import { withUnsent } from '@/lib/session/own-attempts';
+import {
+  judgedAttempts,
+  waitingTaskIds,
+  withUnsent,
+  withVerdict,
+  type RoomAttempt
+} from '@/lib/session/own-attempts';
 import { sessionProgress, type SessionProgress } from '@/lib/session/progress';
 import { newAttemptId, outboxFor, useOutboxState } from '@/lib/session/use-attempt-outbox';
 import { sessionDraftScope } from '@/lib/task/draft';
 import { filePrerequisite } from '@/lib/task/prerequisite';
 import type { OutboxEntry } from '@/lib/session/outbox';
-import type { JoinedSession, JoinedSessionTask, OwnAttempt, OwnSessionState } from '@/lib/session/types';
-import type { Task } from '@/lib/task/types';
+import type { JoinedSession, JoinedSessionTask, OwnSessionState, SessionTaskPayload } from '@/lib/session/types';
+import { isAnswerTask, type Verdict } from '@/lib/task/judge';
 
 interface SessionRoomProps {
   code: string;
@@ -73,10 +84,6 @@ interface SessionRoomProps {
 /** Holds the student's roster id. The key's `name` is historical: it held the name before students had ids. */
 function studentStorageKey(code: string) {
   return `hilka:session:${code}:name`;
-}
-
-function examStartStorageKey(code: string) {
-  return `hilka:session:${code}:examStart`;
 }
 
 const noSubscription = () => () => {};
@@ -100,28 +107,13 @@ const TASK_LOAD_TIMEOUT_MS = 20_000;
 /** How soon the student's own attempts are asked for again after the server could not be reached. */
 const OWN_STATE_RETRY_MS = 5_000;
 
+/** What the room knows of the student: `GET /api/sessions/[code]/me`, with the attempts still on their way. */
+type RoomState = Omit<OwnSessionState, 'attempts' | 'timeLeftS'> & { attempts: RoomAttempt[] };
+
+const EMPTY_ROOM_STATE: RoomState = { attempts: [], usedElsewhere: false, routeTasks: [], routeTasksFirst: false };
+
 /** Why a task did not open: the server said it is not there, or never properly answered. */
 type TaskLoadFailure = { taskId: string; reason: 'gone' | 'connection' };
-
-/**
- * The countdown's anchor: the moment this student started the session, kept
- * in sessionStorage (alongside the student, minted in `pickStudent`) so a reload
- * does not hand back extra time.
- */
-function useStoredExamStart(code: string): number | null {
-  return useSyncExternalStore(
-    noSubscription,
-    () => {
-      try {
-        const stored = sessionStorage.getItem(examStartStorageKey(code));
-        return stored ? Number(stored) : null;
-      } catch {
-        return null;
-      }
-    },
-    () => null
-  );
-}
 
 function formatRemaining(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -158,16 +150,20 @@ function Notice({ tone = 'info', children, testId }: { tone?: 'info' | 'attentio
 /** The task list's mark for one task, in words — never colour alone. */
 function StatusMark({
   state,
+  waiting,
   graded,
   homework,
   left
 }: {
   state: TaskState;
+  /** An answer to it is waiting for the server's verdict. */
+  waiting: boolean;
   graded: boolean;
   homework: boolean;
   /** Checks this task still allows; null when unlimited. */
   left: number | null;
 }) {
+  if (waiting) return <span className="text-sm text-ink-muted">{t('session.statusWaiting')}</span>;
   switch (state.status) {
     case 'new':
       return left === null ? null : (
@@ -336,11 +332,17 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
   // passed during this visit keeps its success moment, one already passed
   // before opens on the "counted" screen instead.
   const [openedAs, setOpenedAs] = useState<TaskState['status'] | null>(null);
-  const [taskCache, setTaskCache] = useState<Record<string, Task>>({});
+  const [taskCache, setTaskCache] = useState<Record<string, SessionTaskPayload>>({});
   const [taskLoadFailed, setTaskLoadFailed] = useState<TaskLoadFailure | null>(null);
   /** Tasks being fetched now. One left before it arrived still lands in the cache. */
   const loadingTasksRef = useRef<Set<string>>(new Set());
-  const [own, setOwn] = useState<OwnSessionState | null>(null);
+  const [own, setOwn] = useState<RoomState | null>(null);
+  /** How the server answered for each attempt it judged: a `/me` asked for before that answer does not know it yet. */
+  const answeredRef = useRef<Map<string, boolean | null>>(new Map());
+  /** The server's last verdict on each task, until the student changes the answer or opens the task again. */
+  const [verdicts, setVerdicts] = useState<Record<string, Verdict>>({});
+  /** The teacher published a new version while an answer to the old one was on its way. */
+  const [changedTaskId, setChangedTaskId] = useState<string | null>(null);
   // Attempts the server has answered for: the race card re-reads its board on
   // these, not on the room's own list, which moves before the attempt is stored.
   const [storedAttempts, setStoredAttempts] = useState(0);
@@ -374,10 +376,22 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
     improvementTaskIds: session.improvementTasks.map((task) => task.id),
     routeTaskIds: routeTasks.map((task) => task.id)
   };
-  const attempts: OwnAttempt[] = own?.attempts ?? [];
+  const attempts = judgedAttempts(own?.attempts ?? []);
+  const waitingTasks = waitingTaskIds(own?.attempts ?? []);
   const stateOf = (taskId: string) => taskState(rules, taskId, attempts);
-  const checksLeftOf = (taskId: string) => checksLeft(rules, taskId, attempts);
-  const progress = sessionProgress(rules, attempts);
+  // A Check waiting for its verdict is used all the same.
+  const checksLeftOf = (taskId: string) => {
+    const left = checksLeft(rules, taskId, attempts);
+    return left === null ? null : Math.max(0, left - (waitingTasks.has(taskId) ? 1 : 0));
+  };
+  const judgedProgress = sessionProgress(rules, attempts);
+  const progress: SessionProgress = {
+    ...judgedProgress,
+    checksLeft:
+      judgedProgress.checksLeft === null
+        ? null
+        : Math.max(0, judgedProgress.checksLeft - rules.taskIds.filter((taskId) => waitingTasks.has(taskId)).length)
+  };
   const improvementVisible = improvementOpen(rules, attempts);
   const mainAndImprovement = improvementVisible ? [...myTasks, ...session.improvementTasks] : myTasks;
   // A support route's tasks come first — something to finish before the main tasks; an extension route's last.
@@ -386,23 +400,28 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
     : [...mainAndImprovement, ...routeTasks];
 
   const hasTimeLimit = session.timeLimitS !== null;
-  const examStart = useStoredExamStart(code);
+  // When the student's time ends by this browser's clock; null until the server has started it.
+  const [endsAtMs, setEndsAtMs] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  /** Null changes nothing: an answer from before the clock started must not stop one that has. */
+  const setTimeLeft = useCallback((leftS: number | null) => {
+    if (leftS === null) return;
+    const now = Date.now();
+    setNowMs(now);
+    setEndsAtMs(now + leftS * 1000);
+  }, []);
   useEffect(() => {
-    if (!hasTimeLimit || examStart === null) return;
+    if (endsAtMs === null) return;
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [hasTimeLimit, examStart]);
+  }, [endsAtMs]);
   // The deadline is shown in days and hours, so a minute's tick is plenty.
   useEffect(() => {
     if (!session.dueAt) return;
     const id = setInterval(() => setNowMs(Date.now()), 60_000);
     return () => clearInterval(id);
   }, [session.dueAt]);
-  const remainingS =
-    hasTimeLimit && examStart !== null
-      ? Math.max(0, session.timeLimitS! - Math.floor((nowMs - examStart) / 1000))
-      : null;
+  const remainingS = endsAtMs === null ? null : Math.max(0, Math.ceil((endsAtMs - nowMs) / 1000));
   const timeUp = remainingS === 0;
 
   const loadOwnState = useCallback(
@@ -413,24 +432,21 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
       try {
         const response = await fetch(`/api/sessions/${code}/me?student=${encodeURIComponent(id)}`);
         if (!response.ok) throw new Error('own state');
-        const state = (await response.json()) as OwnSessionState;
-        setOwn({ ...state, attempts: withUnsent(state.attempts, [...before, ...unsentOf()]) });
+        const { timeLeftS, ...state } = (await response.json()) as OwnSessionState;
+        const known = withUnsent(state.attempts, [...before, ...unsentOf()]);
+        setOwn({
+          ...state,
+          attempts: [...answeredRef.current].reduce((list, [attemptId, passed]) => withVerdict(list, attemptId, passed), known)
+        });
+        setTimeLeft(timeLeftS);
         return true;
       } catch {
         // Unreachable server: the student can still work; the server keeps the count either way.
-        setOwn(
-          (previous) =>
-            previous ?? {
-              attempts: withUnsent([], unsentOf()),
-              usedElsewhere: false,
-              routeTasks: [],
-              routeTasksFirst: false
-            }
-        );
+        setOwn((previous) => previous ?? { ...EMPTY_ROOM_STATE, attempts: withUnsent([], unsentOf()) });
         return false;
       }
     },
-    [code]
+    [code, setTimeLeft]
   );
 
   // Asked for until it is answered: without it a finished task looks new, and route tasks are missing.
@@ -451,15 +467,31 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
 
   useEffect(
     () =>
-      outboxFor(code).onSettled(({ attempt }, outcome) => {
-        // Refused: the room counted a Check the server does not, so it re-reads what counts.
-        if (outcome === 'refused') void loadOwnState(attempt.studentId);
+      outboxFor(code).onSettled(({ attempt }, { outcome, verdict }) => {
+        if (attempt.passed === undefined) {
+          const recorded = outcome === 'stored' && verdict ? verdict : null;
+          answeredRef.current.set(attempt.id, recorded?.passed ?? null);
+          setOwn(
+            (previous) =>
+              previous && { ...previous, attempts: withVerdict(previous.attempts, attempt.id, recorded?.passed ?? null) }
+          );
+          if (recorded) setVerdicts((previous) => ({ ...previous, [attempt.taskId]: recorded }));
+        }
+        if (outcome === 'changed') {
+          setTaskCache((previous) =>
+            Object.fromEntries(Object.entries(previous).filter(([taskId]) => taskId !== attempt.taskId))
+          );
+          setChangedTaskId(attempt.taskId);
+        }
+        // Not recorded, or without saying how: the room re-reads what counts.
+        if (outcome !== 'stored' || (attempt.passed === undefined && !verdict)) void loadOwnState(attempt.studentId);
         setStoredAttempts((n) => n + 1);
       }),
     [code, loadOwnState]
   );
 
-  const selectedTask = selectedTaskId ? (taskCache[selectedTaskId] ?? null) : null;
+  const selected = selectedTaskId ? (taskCache[selectedTaskId] ?? null) : null;
+  const selectedTask = selected?.task ?? null;
   const selectedLoadFailure = taskLoadFailed?.taskId === selectedTaskId ? taskLoadFailed : null;
   const taskToLoad = selectedTask || selectedLoadFailure ? null : selectedTaskId;
 
@@ -479,16 +511,23 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
           setTaskLoadFailed({ taskId: taskToLoad, reason: 'gone' });
           return;
         }
-        if (!response.ok) throw new Error('task');
-        const task = (await response.json()) as Task;
-        setTaskCache((previous) => ({ ...previous, [taskToLoad]: task }));
+        const body: unknown = await response.json().catch(() => null);
+        // Out of time by the server's clock, whatever this one says.
+        if (response.status === 403 && (body as { error?: unknown } | null)?.error === 'time_up') {
+          setTimeLeft(0);
+          return;
+        }
+        if (!response.ok || body === null) throw new Error('task');
+        const payload = body as SessionTaskPayload;
+        setTaskCache((previous) => ({ ...previous, [taskToLoad]: payload }));
+        setTimeLeft(payload.timeLeftS);
       })
       .catch(() => setTaskLoadFailed({ taskId: taskToLoad, reason: 'connection' }))
       .finally(() => {
         clearTimeout(timer);
         loading.delete(taskToLoad);
       });
-  }, [code, taskToLoad, studentId]);
+  }, [code, taskToLoad, studentId, setTimeLeft]);
 
   // A link to one task opens it once, as soon as it is known to be this student's —
   // set while rendering, React's way of acting on what the last render could not know yet.
@@ -498,7 +537,7 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
     setLinkedTaskId(null);
     if (visibleTasks.some((task) => task.id === linkedTaskId)) {
       setSelectedTaskId(linkedTaskId);
-      setOpenedAs(taskState(rules, linkedTaskId, own.attempts).status);
+      setOpenedAs(stateOf(linkedTaskId).status);
     }
   }
 
@@ -507,22 +546,25 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
       setPickedId(id);
       try {
         sessionStorage.setItem(studentStorageKey(code), id);
-        // The exam clock starts the moment the student begins, and only here
-        // — reading it back on a later reload never resets it.
-        if (session.timeLimitS !== null && !sessionStorage.getItem(examStartStorageKey(code))) {
-          sessionStorage.setItem(examStartStorageKey(code), String(Date.now()));
-        }
       } catch {
         // Nothing to persist across a reload; the student stays on this page.
       }
     },
-    [code, session.timeLimitS]
+    [code]
   );
+
+  function forgetVerdict(taskId: string) {
+    setVerdicts((previous) =>
+      taskId in previous ? Object.fromEntries(Object.entries(previous).filter(([id]) => id !== taskId)) : previous
+    );
+  }
 
   function openTask(taskId: string | null) {
     setPendingCheck(null);
     // Opening a task again is another try at loading it.
     setTaskLoadFailed(null);
+    setChangedTaskId(null);
+    if (taskId) forgetVerdict(taskId);
     setSelectedTaskId(taskId);
     setOpenedAs(taskId ? stateOf(taskId).status : null);
     window.scrollTo(0, 0);
@@ -538,7 +580,7 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
         taskId,
         taskVersion,
         submittedAnswer: outcome.submittedAnswer,
-        passed: outcome.passed,
+        ...(outcome.passed !== undefined ? { passed: outcome.passed } : {}),
         ...(outcome.score !== undefined ? { score: outcome.score } : {}),
         hintsUsed: outcome.hintsUsed,
         durationMs: outcome.durationMs,
@@ -548,12 +590,9 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
     };
     // Appended at once, so the room moves with the Check; the server's answer
     // only matters when it refuses, and then the room re-reads what counts.
-    setOwn((previous) => ({
-      usedElsewhere: previous?.usedElsewhere ?? false,
-      routeTasks: previous?.routeTasks ?? [],
-      routeTasksFirst: previous?.routeTasksFirst ?? false,
-      attempts: withUnsent(previous?.attempts ?? [], [entry])
-    }));
+    setOwn((previous) => ({ ...(previous ?? EMPTY_ROOM_STATE), attempts: withUnsent(previous?.attempts ?? [], [entry]) }));
+    setChangedTaskId(null);
+    forgetVerdict(taskId);
     outboxFor(code).add(entry);
   }
 
@@ -661,7 +700,7 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
       selectedTaskId,
       (taskId) => {
         const status = stateOf(taskId).status;
-        return status === 'passed' || status === 'failed';
+        return status === 'passed' || status === 'failed' || waitingTasks.has(taskId);
       }
     );
     // A file task's in-browser prerequisite in the teacher's order (lib/task/prerequisite.ts):
@@ -697,7 +736,7 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
         ← {t('session.backToList')}
       </button>
     );
-    if (locked || !selectedTask) {
+    if (locked || !selected || !selectedTask) {
       const lockedTitle = homework
         ? lockedPassed
           ? t('session.homeworkPassedTitle')
@@ -748,7 +787,14 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
     }
     const routeNotice = isRouteTask && graded && <Notice testId="route-task-notice">{t('session.routeTaskNotice')}</Notice>;
     // A graded task shows what it is judged on before the student starts (lib/task/criteria.ts).
-    const criteriaPanel = graded && !isRouteTask && <TaskCriteria task={selectedTask} />;
+    const criteriaPanel = graded && !isRouteTask && (
+      <TaskCriteria difficulty={selectedTask.difficulty} criteria={selected.criteria} />
+    );
+    const changedNotice = changedTaskId === selectedTaskId && (
+      <Notice tone="attention" testId="task-changed">
+        {t('session.taskChanged')}
+      </Notice>
+    );
     // Every Check that still counts is asked about first, in the middle of the screen.
     const gated = (selectedChecksLeft ?? 0) > 0;
     const fixCredit = percent(DEFAULT_GRADING.fixCredit);
@@ -786,13 +832,23 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
     return (
       <CheckGateProvider gate={gated ? (proceed) => setPendingCheck(() => proceed) : null}>
         <TaskWorkspace
-          key={selectedTask.id}
+          key={`${selectedTask.id}:${selectedTask.version}`}
           task={selectedTask}
           hintsEnabled={session.hintsEnabled}
           blockPaste={!session.allowPaste}
           draftScope={sessionDraftScope(code, student.id)}
           next={next}
           onSubmitAttempt={(outcome) => submitAttempt(selectedTask.id, selectedTask.version, outcome)}
+          serverCheck={
+            isAnswerTask(selectedTask)
+              ? {
+                  waiting: waitingTasks.has(selectedTask.id),
+                  delayed: outbox.failing,
+                  verdict: verdicts[selectedTask.id] ?? null,
+                  onEdit: () => forgetVerdict(selectedTask.id)
+                }
+              : undefined
+          }
           chrome={{
             context: (
               <>
@@ -809,8 +865,9 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
                 {timerBadge}
               </>
             ),
-            notice: (criteriaPanel || homeworkNotice || routeNotice || showPrerequisite) && (
+            notice: (changedNotice || criteriaPanel || homeworkNotice || routeNotice || showPrerequisite) && (
               <>
+                {changedNotice && <div className="px-5 pt-4">{changedNotice}</div>}
                 {criteriaPanel && <div className="px-5 pt-4">{criteriaPanel}</div>}
                 {homeworkNotice && <div className="px-5 pt-4">{homeworkNotice}</div>}
                 {routeNotice && <div className="px-5 pt-4">{routeNotice}</div>}
@@ -845,7 +902,7 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
           )}
           <div className="space-y-1.5">
             <p className="text-sm font-semibold text-ink-muted">{t('confirmCheck.criteriaTitle')}</p>
-            <CriteriaList task={selectedTask} />
+            <CriteriaList criteria={selected.criteria} />
           </div>
         </ConfirmCheckDialog>
       </CheckGateProvider>
@@ -896,6 +953,7 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
           </span>
           <StatusMark
             state={state}
+            waiting={waitingTasks.has(task.id)}
             graded={graded && !rules.routeTaskIds?.includes(task.id)}
             homework={homework && !rules.routeTaskIds?.includes(task.id)}
             left={checksLeftOf(task.id)}
@@ -929,9 +987,14 @@ function Room({ code, session, initialTaskId = null }: SessionRoomProps) {
         <h1 className="text-xl font-semibold text-ink">{t('session.taskListTitle')}</h1>
         {timerBadge}
       </div>
+      {hasTimeLimit && remainingS === null && (
+        <Notice testId="time-not-started">
+          {t('session.timeNotStarted', { minutes: Math.round(session.timeLimitS! / 60) })}
+        </Notice>
+      )}
       {progress.complete && <ResultsSummary progress={progress} homework={homework} graded={graded} unsent={unsent} />}
       <GradingRules
-        defaultOpen={attempts.length === 0}
+        defaultOpen={own.attempts.length === 0}
         input={{
           kind: session.kind,
           mode: session.mode,

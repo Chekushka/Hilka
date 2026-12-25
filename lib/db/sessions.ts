@@ -63,6 +63,9 @@ export interface TeacherSessionDetail {
   game: boolean;
   /** Pasting code into the editor is allowed (lib/task/paste-guard.ts). */
   allowPaste: boolean;
+  timeLimitS: number | null;
+  /** When each student's time began, ISO by roster id; only those who have started (lib/session/time-limit.ts). */
+  studentStarts: Record<string, string>;
 }
 
 /** A class check of a homework, as the homework's page lists it. */
@@ -126,7 +129,9 @@ export async function getSessionForTeacher(
       studentRoutes: row.session.studentRoutes
     },
     game: row.session.game,
-    allowPaste: row.session.allowPaste
+    allowPaste: row.session.allowPaste,
+    timeLimitS: row.session.timeLimitS,
+    studentStarts: row.session.studentStarts
   };
 }
 
@@ -203,24 +208,62 @@ function routesOf(session: typeof sessions.$inferSelect): SessionRoutes {
   };
 }
 
+/** When this student's time began, if it has. */
+function startOf(session: typeof sessions.$inferSelect, studentId: string): Date | null {
+  const start = Object.hasOwn(session.studentStarts, studentId) ? session.studentStarts[studentId] : undefined;
+  return start ? new Date(start) : null;
+}
+
 /**
- * One student's route tasks in an open session, in the teacher's order, and
- * whether they come before the main tasks. Only this student's: which
- * classmates are on which route never reaches a browser.
+ * What an open session holds for one student alone: their route tasks, in the
+ * teacher's order, whether those come before the main tasks, and when their
+ * time began. Which classmates are on which route never reaches a browser.
  */
-export async function getStudentRouteTasks(
+export async function getStudentShare(
   sessionId: string,
   studentId: string
-): Promise<{ tasks: JoinedSessionTask[]; first: boolean }> {
+): Promise<{ tasks: JoinedSessionTask[]; first: boolean; startedAt: Date | null }> {
   const db = getDb();
   const [row] = await db.select().from(sessions).where(eq(sessions.id, sessionId)).limit(1);
-  if (!row) return { tasks: [], first: false };
+  if (!row) return { tasks: [], first: false, startedAt: null };
   const { routeTasks, studentRoutes } = routesOf(row);
   const ids = [...routeTaskIdsFor(studentRoutes, routeTasks, studentId)];
   return {
     tasks: orderSessionTasks(ids, await joinedTasks(db, ids)),
-    first: routeTasksFirst(routeOf(studentRoutes, studentId))
+    first: routeTasksFirst(routeOf(studentRoutes, studentId)),
+    startedAt: startOf(row, studentId)
   };
+}
+
+/**
+ * Starts this student's time unless it has started already, and says when it
+ * began. One statement, so two tabs opened at once agree on the same moment.
+ */
+export async function startStudentTime(sessionId: string, studentId: string): Promise<Date> {
+  const now = new Date();
+  const [row] = await getDb()
+    .update(sessions)
+    .set({
+      studentStarts: sql`jsonb_build_object(${studentId}::text, ${now.toISOString()}::text) || ${sessions.studentStarts}`
+    })
+    .where(eq(sessions.id, sessionId))
+    .returning({ starts: sessions.studentStarts });
+  return new Date(row?.starts[studentId] ?? now);
+}
+
+/**
+ * Gives one student their whole time again: their clock starts anew with the
+ * next task they open. For a computer that died, or a classmate who opened a
+ * task under the wrong name.
+ */
+export async function restartStudentTime(sessionId: string, teacherId: string, studentId: string): Promise<boolean> {
+  const id = await ownedSessionId(sessionId, teacherId);
+  if (!id) return false;
+  await getDb()
+    .update(sessions)
+    .set({ studentStarts: sql`${sessions.studentStarts} - ${studentId}::text` })
+    .where(eq(sessions.id, id));
+  return true;
 }
 
 export async function getOpenSessionByCode(code: string): Promise<JoinedSession | null> {
@@ -256,6 +299,9 @@ export interface AttemptContext {
   rules: SessionRules;
   /** The roster entry the attempt is for. */
   student: RosterStudent;
+  timeLimitS: number | null;
+  /** When this student's time began; null before their first task. */
+  startedAt: Date | null;
 }
 
 /**
@@ -288,7 +334,12 @@ export async function getAttemptContext(
   const { routeTasks, studentRoutes } = routesOf(row.session);
   const routeTaskIds = routeTaskIdsFor(studentRoutes, routeTasks, student.id);
   if (!taskIds.includes(taskId) && !improvementTaskIds.includes(taskId) && !routeTaskIds.includes(taskId)) return null;
-  return { rules: { kind, mode, taskIds, improvementTaskIds, routeTaskIds }, student };
+  return {
+    rules: { kind, mode, taskIds, improvementTaskIds, routeTaskIds },
+    student,
+    timeLimitS: row.session.timeLimitS,
+    startedAt: startOf(row.session, student.id)
+  };
 }
 
 export interface OwnAttemptRow extends OwnAttempt {
@@ -368,7 +419,7 @@ export async function reopenSession(sessionId: string, teacherId: string): Promi
   for (let attempt = 0; attempt < MAX_MINT_ATTEMPTS; attempt++) {
     await releaseCode(code);
     try {
-      await getDb().update(sessions).set({ code, opensAt: new Date(), closesAt: null }).where(eq(sessions.id, session.id));
+      await getDb().update(sessions).set({ code, opensAt: new Date(), closesAt: null, studentStarts: {} }).where(eq(sessions.id, session.id));
       return { code };
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
