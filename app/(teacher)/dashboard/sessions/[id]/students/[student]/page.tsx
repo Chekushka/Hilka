@@ -4,6 +4,7 @@ import { AutoRefresh } from '@/components/dashboard/AutoRefresh';
 import { routeOf } from '@/lib/session/routes';
 import { CellMark, STATE_TEXT_CLASS, StateMark, agoText, stateLabel } from '@/components/dashboard/StateMark';
 import { SubmittedAnswer } from '@/components/dashboard/SubmittedAnswer';
+import { RestartTimeButton } from '@/components/dashboard/RestartTimeButton';
 import { VoidDeviceButton } from '@/components/dashboard/VoidDeviceButton';
 import { getCurrentTeacher } from '@/lib/auth/current-teacher';
 import { listAttemptsForStudent, type StudentAttemptRow } from '@/lib/db/attempts';
@@ -20,6 +21,7 @@ import { hasFacts, pastedWhole } from '@/lib/homework/facts';
 import type { SessionTaskSummary } from '@/lib/session/types';
 import { t } from '@/lib/i18n';
 import { assignedTo } from '@/lib/session/assigned';
+import { timeLeftS } from '@/lib/session/time-limit';
 import { findStudent, type RosterStudent } from '@/lib/classes/roster';
 
 export const dynamic = 'force-dynamic';
@@ -150,6 +152,8 @@ export default async function StudentCardPage({
     routeTasks,
     now
   } = card;
+  const startedAt = session.studentStarts[studentId];
+  const left = timeLeftS(session.timeLimitS, startedAt ? new Date(startedAt) : null, now);
   const dueMs = session.dueAt ? Date.parse(session.dueAt) : null;
 
   function cellFor(own: StudentAttemptRow[]): { status: CellStatus; attempts: number } {
@@ -236,6 +240,11 @@ export default async function StudentCardPage({
                       <span className="text-ink-muted">{t('studentCard.attemptHints', { n: attempt.hintsUsed })}</span>
                     )}
                     {late && <span className="text-attention">{t('dashboard.attemptLate')}</span>}
+                    {attempt.arrivedAfterS !== null && (
+                      <span className="text-attention" data-testid="attempt-arrived-late">
+                        {t('studentCard.attemptArrivedLate', { minutes: Math.max(1, Math.round(attempt.arrivedAfterS / 60)) })}
+                      </span>
+                    )}
                     {attempt.activity && (attempt.activity.largestPasteLines > 0 || attempt.activity.edits > 0) && (
                       <span className={pastedWhole(attempt.activity) ? 'text-attention' : 'text-ink-muted'}>
                         {t('studentCard.attemptActivity', {
@@ -304,6 +313,22 @@ export default async function StudentCardPage({
             />
           </div>
           <p className="text-xs text-ink-muted">{t('studentCard.timeNote')}</p>
+
+          {session.open && startedAt && left !== null && (
+            <div
+              className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-line bg-surface px-4 py-3 text-sm text-ink"
+              data-testid="student-time"
+            >
+              <span>
+                {t('studentCard.timeStarted', { time: formatClock(startedAt) })}{' '}
+                {left > 0
+                  ? t('studentCard.timeLeft', { minutes: Math.ceil(left / 60) })
+                  : t('studentCard.timeOver')}
+              </span>
+              <span className="flex-1" />
+              <RestartTimeButton sessionId={session.id} studentId={studentId} studentName={studentName} />
+            </div>
+          )}
 
           <section aria-labelledby="student-tasks" className="space-y-3">
             <h2 id="student-tasks" className="text-lg font-semibold text-ink">

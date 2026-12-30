@@ -3,7 +3,8 @@
  * own attempts in this session, so done marks, locked tasks and fixes left
  * survive a reload, another tab, another device and another day. Answers only
  * pass/fail and when — never what anyone submitted. Also the student's own
- * route tasks (lib/session/routes.ts), if the teacher gave them a route.
+ * route tasks (lib/session/routes.ts), if the teacher gave them a route, and
+ * what is left of their time in a session with a limit.
  *
  * `?student=` is the roster id the name screen picked. There is no secret behind a roster
  * name (option D: entry stays free), so anyone with the code could read this
@@ -12,9 +13,10 @@
  */
 import { NextResponse } from 'next/server';
 import { findStudent } from '@/lib/classes/roster';
-import { getOpenSessionByCode, getStudentRouteTasks, listOwnAttempts } from '@/lib/db/sessions';
+import { getOpenSessionByCode, getStudentShare, listOwnAttempts } from '@/lib/db/sessions';
 import { usedElsewhere } from '@/lib/homework/devices';
 import { deviceId } from '@/lib/session/device-cookie';
+import { timeLeftS } from '@/lib/session/time-limit';
 import type { OwnSessionState } from '@/lib/session/types';
 
 export async function GET(request: Request, { params }: { params: Promise<{ code: string }> }) {
@@ -30,9 +32,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ code
   }
 
   const device = await deviceId();
-  const [rows, route] = await Promise.all([
+  const [rows, share] = await Promise.all([
     listOwnAttempts(session.id, student.id),
-    getStudentRouteTasks(session.id, student.id)
+    getStudentShare(session.id, student.id)
   ]);
   const state: OwnSessionState = {
     attempts: rows.map(({ id, taskId, passed, score, hintsUsed, createdAt }) => ({
@@ -44,8 +46,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ code
       createdAt
     })),
     usedElsewhere: usedElsewhere(rows, device),
-    routeTasks: route.tasks,
-    routeTasksFirst: route.first
+    routeTasks: share.tasks,
+    routeTasksFirst: share.first,
+    timeLeftS: timeLeftS(session.timeLimitS, share.startedAt, Date.now())
   };
   return NextResponse.json(state, { headers: { 'Cache-Control': 'no-store' } });
 }

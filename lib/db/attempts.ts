@@ -86,6 +86,8 @@ export interface StudentAttemptRow extends SessionAttemptRow {
   voidedAt: string | null;
   /** As the task-type view reported it (lib/task/types.ts, `AttemptOutcome`); read with lib/dashboard/submitted-answer.ts. */
   submittedAnswer: Record<string, unknown> | null;
+  /** Seconds after the end of the student's time it arrived, kept back by a lost connection; null when in time. */
+  arrivedAfterS: number | null;
 }
 
 /**
@@ -123,6 +125,7 @@ export async function listAttemptsForStudent(sessionId: string, studentId: strin
     sourceHash: typeof flags?.sourceHash === 'string' ? flags.sourceHash : null,
     activity: parseActivity(flags?.activity),
     voidedAt: voidedAt?.toISOString() ?? null,
+    arrivedAfterS: typeof flags?.arrivedAfterS === 'number' ? flags.arrivedAfterS : null,
     createdAt: row.createdAt.toISOString()
   }));
 }
@@ -158,14 +161,17 @@ export async function listFileSubmissionsForSession(sessionId: string): Promise<
 }
 
 /**
- * Whether this very attempt is already stored — the browser sends one again
+ * This very attempt, if it is already stored — the browser sends one again
  * when the first answer never reached it (lib/session/outbox.ts). An id that
  * belongs to someone else's attempt does not count.
  */
-export async function isAttemptStored(input: AttemptInput, db: Executor = getDb()): Promise<boolean> {
-  if (input.id === undefined) return false;
+export async function findStoredAttempt(
+  input: Pick<AttemptInput, 'id' | 'sessionId' | 'studentId' | 'taskId'>,
+  db: Executor = getDb()
+): Promise<{ id: string; passed: boolean } | null> {
+  if (input.id === undefined) return null;
   const [row] = await db
-    .select({ id: attempts.id })
+    .select({ id: attempts.id, passed: attempts.passed })
     .from(attempts)
     .where(
       and(
@@ -176,7 +182,7 @@ export async function isAttemptStored(input: AttemptInput, db: Executor = getDb(
       )
     )
     .limit(1);
-  return row !== undefined;
+  return row ?? null;
 }
 
 /** What the route adds to an attempt beyond the body: derived server-side, never taken from the client as is. */
@@ -186,6 +192,8 @@ export interface AttemptExtras {
   deviceId?: string | null;
   /** Homework only, parsed from the body (lib/task/activity.ts). */
   activity?: EditorActivity | null;
+  /** A session with a time limit: it arrived this long after the end (lib/session/time-limit.ts, `arrivalOf`). */
+  arrivedAfterS?: number | null;
 }
 
 /**
@@ -195,14 +203,15 @@ export interface AttemptExtras {
  * re-check rebuilds the same variant whatever happens to the roster.
  */
 export async function recordAttempt(
-  input: AttemptInput,
+  input: AttemptInput & { passed: boolean },
   student: { id: string; name: string; seed: number },
-  { sourceHash = null, deviceId = null, activity = null }: AttemptExtras = {},
+  { sourceHash = null, deviceId = null, activity = null, arrivedAfterS = null }: AttemptExtras = {},
   db: Executor = getDb()
 ): Promise<{ id: string }> {
   const flags = {
     ...(sourceHash !== null ? { sourceHash } : {}),
-    ...(activity !== null ? { activity } : {})
+    ...(activity !== null ? { activity } : {}),
+    ...(arrivedAfterS !== null ? { arrivedAfterS } : {})
   };
   const [row] = await db
     .insert(attempts)

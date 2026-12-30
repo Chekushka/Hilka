@@ -8,8 +8,7 @@
 import { taskLevel, pointsMessageKey, type TaskLevel } from '@/lib/grading/explain';
 import { taskPoints } from '@/lib/grading/grade';
 import { t } from '@/lib/i18n';
-import { taskCriteria } from '@/lib/task/criteria';
-import type { Task } from '@/lib/task/types';
+import type { Criterion } from '@/lib/task/criteria';
 
 export function pointsText(points: number): string {
   return t(pointsMessageKey(points), { n: points });
@@ -36,8 +35,7 @@ export function LevelChip({ difficulty, className = '' }: { difficulty: number; 
 }
 
 /** The criteria as a list, for the panel below and for the confirm question. */
-export function CriteriaList({ task }: { task: Task }) {
-  const criteria = taskCriteria(task);
+export function CriteriaList({ criteria }: { criteria: readonly Criterion[] }) {
   if (criteria.length === 0) return null;
   return (
     <ul className="list-disc space-y-1 pl-5 text-sm text-ink" data-testid="task-criteria-list">
@@ -51,7 +49,7 @@ export function CriteriaList({ task }: { task: Task }) {
 }
 
 /** The panel above the statement: what the task is worth, then what it is judged on. Open by default. */
-export function TaskCriteria({ task }: { task: Task }) {
+export function TaskCriteria({ difficulty, criteria }: { difficulty: number; criteria: readonly Criterion[] }) {
   return (
     <details open className="group rounded-lg border-l-4 border-accent bg-accent-soft px-4 py-3" data-testid="task-criteria">
       <summary className="flex cursor-pointer list-none items-center gap-2.5 text-sm font-semibold text-ink">
@@ -66,9 +64,9 @@ export function TaskCriteria({ task }: { task: Task }) {
       </summary>
       <div className="mt-2 space-y-2">
         <p>
-          <LevelChip difficulty={task.difficulty} className="text-sm" />
+          <LevelChip difficulty={difficulty} className="text-sm" />
         </p>
-        <CriteriaList task={task} />
+        <CriteriaList criteria={criteria} />
       </div>
     </details>
   );

@@ -45,18 +45,18 @@ test('the same student sees the same variant every time, and an unlisted name is
 
   const first = await fetchTask(page, taskId!, olena);
   expect(first.status).toBe(200);
-  const firstPrompt = (first.body as { payload: { prompt: string } }).payload.prompt;
+  const firstPrompt = (first.body as { task: { payload: { prompt: string } } }).task.payload.prompt;
   const side = firstPrompt.match(/зі стороною (\d+)/)?.[1];
   expect(side).toBeDefined();
   expect(VALID_SIDES).toContain(side);
   expect(firstPrompt).not.toContain('{side}');
-  expect((first.body as { params?: unknown }).params).toBeUndefined();
+  expect((first.body as { task: { params?: unknown } }).task.params).toBeUndefined();
 
   const second = await fetchTask(page, taskId!, olena);
   expect(second.status).toBe(200);
-  expect((second.body as { payload: { prompt: string } }).payload.prompt).toBe(firstPrompt);
-  expect((second.body as { reference: { code: string } }).reference.code).toBe(
-    (first.body as { reference: { code: string } }).reference.code
+  expect((second.body as { task: { payload: { prompt: string } } }).task.payload.prompt).toBe(firstPrompt);
+  expect((second.body as { task: { reference: { code: string } } }).task.reference.code).toBe(
+    (first.body as { task: { reference: { code: string } } }).task.reference.code
   );
 
   const unlisted = await fetchTask(page, taskId!, 'Хтось Сторонній');

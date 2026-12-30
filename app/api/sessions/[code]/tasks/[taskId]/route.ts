@@ -1,8 +1,15 @@
 /**
  * One task inside a session, by id. The join screen only has task
- * summaries (id, slug, title) — this hands the client the full task once a
- * student opens one, the same shape /practice already sends. CLAUDE.md rule
- * 4: a route handler, never a client component, does the query.
+ * summaries (id, slug, title) — this hands the client the task once a
+ * student opens one. CLAUDE.md rule 4: a route handler, never a client
+ * component, does the query.
+ *
+ * Without its answer where the server is the judge (`quiz`, `predict`,
+ * `parsons` — lib/task/judge.ts), so nothing in the browser says what is
+ * right; what the task is judged on is worked out here and sent beside it.
+ *
+ * In a session with a time limit the first task a student opens starts their
+ * clock (lib/session/time-limit.ts), and once it has run out no task is given.
  *
  * A `code`, `fix` or `fill` task with `params` (docs/TASK_SCHEMA.md, "Parameterization") is
  * resolved to one concrete variant here, server-side, before the response
@@ -14,10 +21,14 @@
  */
 import { NextResponse } from 'next/server';
 import { findStudent, seedKeyOf } from '@/lib/classes/roster';
-import { getOpenSessionByCode, getStudentRouteTasks } from '@/lib/db/sessions';
+import { getOpenSessionByCode, getStudentShare, startStudentTime } from '@/lib/db/sessions';
 import { getPublishedTaskById } from '@/lib/db/tasks';
 import { isParameterized, resolveTaskParams } from '@/lib/task/params';
 import { assignTasks, deriveSeed, hasPool } from '@/lib/seed';
+import { timeLeftS } from '@/lib/session/time-limit';
+import type { SessionTaskPayload } from '@/lib/session/types';
+import { taskCriteria } from '@/lib/task/criteria';
+import { withoutAnswer } from '@/lib/task/judge';
 
 export async function GET(
   request: Request,
@@ -35,7 +46,8 @@ export async function GET(
   const student = findStudent(session.roster, ref);
   const assigned = [...session.tasks, ...session.improvementTasks];
   // A route task is only for the students on that route (lib/session/routes.ts).
-  const routed = student ? (await getStudentRouteTasks(session.id, student.id)).tasks : [];
+  const share = student ? await getStudentShare(session.id, student.id) : null;
+  const routed = share?.tasks ?? [];
   if (!assigned.some((task) => task.id === taskId) && !routed.some((task) => task.id === taskId)) {
     return NextResponse.json({ error: 'not_found' }, { status: 404 });
   }
@@ -59,16 +71,32 @@ export async function GET(
     return NextResponse.json({ error: 'not_found' }, { status: 404 });
   }
 
-  if (isParameterized(task)) {
-    // The request is untrusted (CLAUDE.md, "Cheating and Trust") — the same
-    // roster check /api/attempts already makes, so a name outside the class
-    // cannot fish for a different variant.
-    if (!student) {
-      return NextResponse.json({ error: 'unknown_student' }, { status: 400 });
-    }
-    const seed = deriveSeed(session.id, seedKeyOf(student), task.id);
-    return NextResponse.json(resolveTaskParams(task, seed));
+  // The request is untrusted (docs/AI_CONTEXT.md, "Cheating and Trust") — the same
+  // roster check /api/attempts already makes, so a name outside the class
+  // cannot fish for a different variant or open a timed task unseen by the clock.
+  if (!student && (isParameterized(task) || session.timeLimitS !== null)) {
+    return NextResponse.json({ error: 'unknown_student' }, { status: 400 });
   }
 
-  return NextResponse.json(task);
+  let left: number | null = null;
+  if (student && session.timeLimitS !== null) {
+    left = timeLeftS(
+      session.timeLimitS,
+      share?.startedAt ?? (await startStudentTime(session.id, student.id)),
+      Date.now()
+    );
+    if (left === 0) {
+      return NextResponse.json({ error: 'time_up' }, { status: 403 });
+    }
+  }
+
+  const variant =
+    student && isParameterized(task) ? resolveTaskParams(task, deriveSeed(session.id, seedKeyOf(student), task.id)) : task;
+  const sent = withoutAnswer(variant);
+  const payload: SessionTaskPayload = {
+    task: session.hintsEnabled ? sent : { ...sent, hints: [] },
+    criteria: taskCriteria(variant),
+    timeLeftS: left
+  };
+  return NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store' } });
 }

@@ -41,6 +41,17 @@ describe('parseAttemptBody', () => {
     expect(parseAttemptBody(body)).toBeNull();
   });
 
+  it('takes an answer without a verdict, which the server is to give, but not with a false one', () => {
+    expect(parseAttemptBody({ ...valid, passed: undefined })).toMatchObject({ passed: undefined });
+    expect(parseAttemptBody({ ...valid, passed: 'yes' })).toBeNull();
+  });
+
+  it('reads how long the answer waited, and no wait from anything odd', () => {
+    expect(parseAttemptBody({ ...valid, waitedMs: 1200.4 })?.waitedMs).toBe(1200);
+    expect(parseAttemptBody({ ...valid, waitedMs: -5 })?.waitedMs).toBe(0);
+    expect(parseAttemptBody({ ...valid, waitedMs: 'long' })?.waitedMs).toBe(0);
+  });
+
   it('brings odd counts into range rather than losing the answer', () => {
     expect(parseAttemptBody({ ...valid, hintsUsed: -3, durationMs: 1.5 })).toMatchObject({ hintsUsed: 0, durationMs: 2 });
     expect(parseAttemptBody({ ...valid, durationMs: -5000 })).toMatchObject({ durationMs: 0 });

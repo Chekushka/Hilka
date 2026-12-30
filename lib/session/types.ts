@@ -6,7 +6,8 @@
 
 import type { RosterStudent } from '@/lib/classes/roster';
 import type { AssignmentRule } from '@/lib/seed';
-import type { TaskType } from '@/lib/task/types';
+import type { Criterion } from '@/lib/task/criteria';
+import type { Task, TaskType } from '@/lib/task/types';
 
 export type SessionMode = 'practice' | 'graded';
 
@@ -76,6 +77,18 @@ export interface OwnSessionState {
   routeTasks: JoinedSessionTask[];
   /** Whether the route tasks come before the main ones (a support route). */
   routeTasksFirst: boolean;
+  /** Whole seconds left of the session's time limit; null without one, or before the student's first task (lib/session/time-limit.ts). */
+  timeLeftS: number | null;
+}
+
+/** One task as the room gets it (`GET /api/sessions/[code]/tasks/[taskId]`). */
+export interface SessionTaskPayload {
+  /** Without the answer where the server is the judge (lib/task/judge.ts, `withoutAnswer`). */
+  task: Task;
+  /** What it is judged on (lib/task/criteria.ts), read from the checks before they were left out. */
+  criteria: Criterion[];
+  /** As in `OwnSessionState`; opening the first task is what starts the clock. */
+  timeLeftS: number | null;
 }
 
 /** What the workspace reports once a Check completes, for the attempts table. */
@@ -92,11 +105,14 @@ export interface AttemptInput {
   taskId: string;
   taskVersion: number;
   submittedAnswer: Record<string, unknown>;
-  passed: boolean;
+  /** The browser's own verdict. Absent where the server is the judge (lib/task/judge.ts). */
+  passed?: boolean;
   /** 0..1, see AttemptOutcome.score. */
   score?: number;
   hintsUsed: number;
   durationMs: number;
   /** Paste and edit counts (lib/task/activity.ts); kept for homework only. Untrusted, parsed by the route. */
   activity?: unknown;
+  /** How long the answer waited in the browser before this send (lib/session/time-limit.ts, `arrivalOf`). */
+  waitedMs?: number;
 }

@@ -218,6 +218,9 @@ export const sessions = pgTable(
     // { [roster id]: 'support' | 'extension' }; a student not in it has no route.
     studentRoutes: jsonb('student_routes').$type<StudentRoutes>().notNull().default({}),
     timeLimitS: integer('time_limit_s'),
+    // { [roster id]: ISO time } — when each student's time began (lib/session/time-limit.ts):
+    // set once, as the server first hands them a task. Kept only when there is a limit.
+    studentStarts: jsonb('student_starts').$type<Record<string, string>>().notNull().default({}),
     hintsEnabled: boolean('hints_enabled').notNull().default(true),
     shuffle: boolean('shuffle').notNull().default(false),
     // Each student gets this many of `task_ids`, chosen per student (lib/seed/assignment.ts); null for all.

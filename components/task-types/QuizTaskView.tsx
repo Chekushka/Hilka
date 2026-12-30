@@ -2,19 +2,18 @@
 
 /**
  * A single/multiple-choice quiz. Nothing executes, so — same as parsons —
- * Check runs the declarative evaluator directly against the selected
- * options, no runner involved, no delay.
+ * Check judges the selected options directly, no runner involved: here in
+ * practice, on the server in a session (lib/task/use-answer-check.ts).
  */
-import { useEffect, useRef, useState } from 'react';
-import { evaluateChecks, type CheckReport } from '@/lib/checker';
 import { CheckReportPanel } from '@/components/task/CheckReportPanel';
 import type { NextTaskAction } from '@/components/task/NextTaskButton';
-import { CheckAction, DockIdle, WorkspaceDock } from '@/components/task/WorkspaceDock';
+import { CheckAction, WorkspaceDock } from '@/components/task/WorkspaceDock';
 import { SuccessPanel } from '@/components/task/SuccessPanel';
 import { WorkspaceFrame, type WorkspaceChrome } from '@/components/task/WorkspaceFrame';
 import { t } from '@/lib/i18n';
 import { isNumberList, useDraft } from '@/lib/task/draft';
 import type { AttemptOutcome, QuizTask } from '@/lib/task/types';
+import { useAnswerCheck, type ServerCheck } from '@/lib/task/use-answer-check';
 
 interface QuizTaskViewProps {
   task: QuizTask;
@@ -24,20 +23,16 @@ interface QuizTaskViewProps {
   chrome?: WorkspaceChrome;
   /** lib/task/draft.ts: keeps the unfinished answer while another task is open. */
   draftScope?: string;
+  /** Set in a session, where the server is the judge (lib/task/use-answer-check.ts). */
+  serverCheck?: ServerCheck;
 }
 
-export function QuizTaskView({ task, onSubmitAttempt, hintsEnabled = true, next, chrome, draftScope }: QuizTaskViewProps) {
+export function QuizTaskView({ task, onSubmitAttempt, hintsEnabled = true, next, chrome, draftScope, serverCheck }: QuizTaskViewProps) {
   const [selected, setSelected] = useDraft<number[]>(draftScope, task, [], isNumberList);
-  const [report, setReport] = useState<CheckReport | null>(null);
-
-  const hintsUsedRef = useRef(0);
-  const openedAtRef = useRef(0);
-  useEffect(() => {
-    openedAtRef.current = Date.now();
-  }, []);
+  const { verdict, waiting, delayed, onRevealHint, onEdit, check } = useAnswerCheck(task, { onSubmitAttempt, serverCheck });
 
   function toggle(index: number) {
-    setReport(null);
+    onEdit();
     if (task.payload.multiple) {
       setSelected((previous) =>
         previous.includes(index) ? previous.filter((i) => i !== index) : [...previous, index].sort((a, b) => a - b)
@@ -47,37 +42,32 @@ export function QuizTaskView({ task, onSubmitAttempt, hintsEnabled = true, next,
     }
   }
 
-  function check() {
-    const submission = { choiceIndices: selected };
-    const nextReport = evaluateChecks(task.checks, { submission });
-    setReport(nextReport);
-    onSubmitAttempt?.({
-      passed: nextReport.passed,
-      hintsUsed: hintsUsedRef.current,
-      durationMs: Date.now() - openedAtRef.current,
-      submittedAnswer: submission
-    });
-  }
-
   return (
     <WorkspaceFrame
       task={task}
       chrome={chrome}
       hints={hintsEnabled ? task.hints : []}
-      onRevealHint={() => (hintsUsedRef.current += 1)}
-      success={report?.passed ? <SuccessPanel next={next} /> : undefined}
+      onRevealHint={onRevealHint}
+      success={verdict?.passed ? <SuccessPanel next={next} /> : undefined}
       dock={
         <WorkspaceDock
-          scrollKey={report ?? undefined}
-          actions={<CheckAction disabled={selected.length === 0} passed={report?.passed} onCheck={check} />}
-          next={report?.passed ? next : undefined}
+          scrollKey={verdict ?? (waiting || undefined)}
+          actions={
+            <CheckAction
+              disabled={selected.length === 0}
+              busy={waiting}
+              passed={verdict?.passed}
+              onCheck={() => check({ choiceIndices: selected })}
+            />
+          }
+          next={verdict?.passed ? next : undefined}
         >
-          {report ? <CheckReportPanel report={report} /> : <DockIdle>{t('workspace.checkIdle')}</DockIdle>}
+          <CheckReportPanel verdict={verdict} waiting={waiting} delayed={delayed} />
         </WorkspaceDock>
       }
     >
       <div className="px-6 py-6 lg:px-8">
-        <fieldset className="flex flex-col gap-3">
+        <fieldset disabled={waiting} className="flex flex-col gap-3">
           <legend className="mb-3 text-sm text-ink-muted">
             {task.payload.multiple ? t('workspace.quizMultiple') : t('workspace.quizSingle')}
           </legend>

@@ -16,6 +16,7 @@ import { ParsonsTaskView } from '@/components/task-types/ParsonsTaskView';
 import { PredictTaskView } from '@/components/task-types/PredictTaskView';
 import { QuizTaskView } from '@/components/task-types/QuizTaskView';
 import type { AttemptOutcome, Task } from '@/lib/task/types';
+import type { ServerCheck } from '@/lib/task/use-answer-check';
 import type { NextTaskAction } from './NextTaskButton';
 import type { WorkspaceChrome } from './WorkspaceFrame';
 
@@ -36,6 +37,8 @@ interface TaskWorkspaceProps {
   draftScope?: string;
   /** The code editor refuses code from outside (lib/task/paste-guard.ts): a session that does not allow pasting. */
   blockPaste?: boolean;
+  /** quiz, predict and parsons in a session: the server is the judge (lib/task/use-answer-check.ts). */
+  serverCheck?: ServerCheck;
 }
 
 export function TaskWorkspace({
@@ -45,17 +48,18 @@ export function TaskWorkspace({
   next,
   chrome,
   draftScope,
-  blockPaste = false
+  blockPaste = false,
+  serverCheck
 }: TaskWorkspaceProps) {
   const shared = { onSubmitAttempt, hintsEnabled, next, chrome, draftScope };
   if (task.type === 'parsons') {
-    return <ParsonsTaskView task={task} {...shared} />;
+    return <ParsonsTaskView task={task} {...shared} serverCheck={serverCheck} />;
   }
   if (task.type === 'quiz') {
-    return <QuizTaskView task={task} {...shared} />;
+    return <QuizTaskView task={task} {...shared} serverCheck={serverCheck} />;
   }
   if (task.type === 'predict') {
-    return <PredictTaskView task={task} {...shared} />;
+    return <PredictTaskView task={task} {...shared} serverCheck={serverCheck} />;
   }
   if (task.type === 'fix') {
     return <FixTaskView task={task} {...shared} blockPaste={blockPaste} />;

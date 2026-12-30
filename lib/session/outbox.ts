@@ -1,7 +1,8 @@
 /**
- * Attempts on their way to the server. The room shows a Check's result at
- * once, from the browser's own checker; this is what makes sure the attempt
- * behind it is really stored: every attempt waits here until the server has
+ * Attempts on their way to the server. A program's result is on screen at
+ * once, from the browser's own checker; a quiz, a prediction and a parsons
+ * answer wait for the server's (lib/task/judge.ts), which comes back through
+ * here. Either way this is what makes sure the attempt is really stored: every attempt waits here until the server has
  * answered for it, and is sent again after a lost connection, a timeout or a
  * server error. Each carries an id minted here, so sending one twice — the
  * first answer was lost on the way back — stores it once.
@@ -14,6 +15,7 @@
  *
  * No React and no globals: what it needs is passed in.
  */
+import type { Verdict } from '@/lib/task/judge';
 import type { AttemptInput } from './types';
 
 export const OUTBOX_KEY_PREFIX = 'hilka:outbox:';
@@ -28,11 +30,18 @@ export interface OutboxEntry {
  * What came of sending one attempt.
  * - `stored`: it is in the database.
  * - `refused`: the rules allow no more Checks on the task; nothing to resend.
- * - `rejected`: it can never be stored — the session is closed, or the student left the roster.
+ * - `changed`: the task has a newer version, so the answer cannot be judged; no Check was used.
+ * - `rejected`: it can never be stored — the session is closed, the time was up, or the student left the roster.
  * - `failing`: the server answered, but not with an answer about the attempt; try again.
  * - `unreachable`: no answer at all; try again.
  */
-export type SendOutcome = 'stored' | 'refused' | 'rejected' | 'failing' | 'unreachable';
+export type SendOutcome = 'stored' | 'refused' | 'changed' | 'rejected' | 'failing' | 'unreachable';
+
+export interface SendAnswer {
+  outcome: SendOutcome;
+  /** With `stored`: what the server recorded. Absent when the answer did not say. */
+  verdict?: Verdict;
+}
 
 export interface OutboxState {
   /** Not answered for yet, oldest first. */
@@ -50,7 +59,7 @@ export interface OutboxDeps {
   storageKey: string;
   /** Null when storage is unavailable; the outbox then lives in memory. */
   storage: () => Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
-  send: (attempt: OutboxEntry['attempt']) => Promise<SendOutcome>;
+  send: (entry: OutboxEntry) => Promise<SendAnswer>;
   /** Runs `callback` after `ms`; returns how to cancel it. */
   schedule: (callback: () => void, ms: number) => () => void;
 }
@@ -66,11 +75,21 @@ export function outcomeOf(status: number, body: unknown): SendOutcome {
   const { id, error } = (typeof body === 'object' && body !== null ? body : {}) as { id?: unknown; error?: unknown };
   if ((status === 200 || status === 201) && typeof id === 'string') return 'stored';
   if (status === 409 && error === 'no_checks_left') return 'refused';
+  if (status === 409 && error === 'task_changed') return 'changed';
+  if (status === 409 && error === 'time_up') return 'rejected';
   if (status === 403 && error === 'invalid_session') return 'rejected';
   if (status === 400 && error === 'invalid_body') return 'rejected';
   // The host refuses a body this large before the route sees it; it never gets smaller.
   if (status === 413) return 'rejected';
   return 'failing';
+}
+
+/** The verdict in a `stored` answer, if it holds one. */
+export function verdictOf(body: unknown): Verdict | undefined {
+  const { verdict } = (typeof body === 'object' && body !== null ? body : {}) as { verdict?: Partial<Verdict> };
+  if (typeof verdict?.passed !== 'boolean') return undefined;
+  const messages = Array.isArray(verdict.messages) ? verdict.messages.filter((line) => typeof line === 'string') : [];
+  return { passed: verdict.passed, messages };
 }
 
 function isEntry(value: unknown): value is OutboxEntry {
@@ -89,7 +108,7 @@ export class AttemptOutbox {
   private failedRounds = 0;
   private cancelTimer: (() => void) | null = null;
   private listeners = new Set<() => void>();
-  private settledListeners = new Set<(entry: OutboxEntry, outcome: SendOutcome) => void>();
+  private settledListeners = new Set<(entry: OutboxEntry, answer: SendAnswer) => void>();
 
   constructor(private readonly deps: OutboxDeps) {
     this.state = { ...EMPTY_OUTBOX, pending: this.read() };
@@ -102,8 +121,8 @@ export class AttemptOutbox {
     return () => this.listeners.delete(listener);
   };
 
-  /** Called once per attempt, when the server has answered for it: `stored`, `refused` or `rejected`. */
-  onSettled(listener: (entry: OutboxEntry, outcome: SendOutcome) => void): () => void {
+  /** Called once per attempt, when the server has answered for it: `stored`, `refused`, `changed` or `rejected`. */
+  onSettled(listener: (entry: OutboxEntry, answer: SendAnswer) => void): () => void {
     this.settledListeners.add(listener);
     return () => this.settledListeners.delete(listener);
   }
@@ -127,7 +146,8 @@ export class AttemptOutbox {
       const entry = this.state.pending.find((item) => !tried.has(item.attempt.id) && !heldUp.has(lineOf(item)));
       if (!entry) break;
       tried.add(entry.attempt.id);
-      const outcome = await this.deps.send(entry.attempt).catch((): SendOutcome => 'unreachable');
+      const answer = await this.deps.send(entry).catch((): SendAnswer => ({ outcome: 'unreachable' }));
+      const { outcome } = answer;
       if (outcome === 'failing' || outcome === 'unreachable') {
         // Cleared while it was being sent: nothing left to keep.
         if (!this.state.pending.includes(entry)) continue;
@@ -136,7 +156,7 @@ export class AttemptOutbox {
         this.update({});
         if (outcome === 'unreachable') break;
       } else {
-        this.settle(entry, outcome);
+        this.settle(entry, answer);
       }
     }
 
@@ -166,14 +186,14 @@ export class AttemptOutbox {
     this.update({ pending: [], rejected: [] });
   }
 
-  private settle(entry: OutboxEntry, outcome: SendOutcome): void {
+  private settle(entry: OutboxEntry, answer: SendAnswer): void {
     if (!this.state.pending.includes(entry)) return;
     this.failedIds.delete(entry.attempt.id);
     this.update({
       pending: this.state.pending.filter((item) => item !== entry),
-      rejected: outcome === 'rejected' ? [...this.state.rejected, entry] : this.state.rejected
+      rejected: answer.outcome === 'rejected' ? [...this.state.rejected, entry] : this.state.rejected
     });
-    this.settledListeners.forEach((listener) => listener(entry, outcome));
+    this.settledListeners.forEach((listener) => listener(entry, answer));
   }
 
   private update(change: Partial<OutboxState>): void {

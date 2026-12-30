@@ -226,19 +226,22 @@ export function RunCheckActions({
 /** Hand in alone, for the task types where nothing runs (quiz, predict, parsons). */
 export function CheckAction({
   disabled,
+  busy = false,
   passed = false,
   onCheck
 }: {
   disabled: boolean;
+  /** The answer is with the server, which has not answered yet. */
+  busy?: boolean;
   /** After a pass the way on is the primary button, so Hand in steps back. */
   passed?: boolean;
   onCheck: () => void;
 }) {
   const check = useGatedCheck(onCheck);
   return (
-    <button type="button" onClick={check} disabled={disabled} className={passed ? secondary : submitClass}>
-      <SubmitIcon />
-      {t('workspace.check')}
+    <button type="button" onClick={check} disabled={disabled || busy} className={passed ? secondary : submitClass}>
+      {busy ? <Spinner /> : <SubmitIcon />}
+      {t(busy ? 'workspace.checking' : 'workspace.check')}
     </button>
   );
 }

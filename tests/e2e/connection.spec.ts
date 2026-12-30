@@ -57,9 +57,10 @@ async function handInQuiz(page: Page) {
   await page.getByText(QUIZ_RIGHT, { exact: true }).click();
   await page.getByRole('button', { name: 'Здати' }).click();
   await confirmHandIn(page);
-  // Graded: the task locks at its first Check and says it is handed in.
-  await expect(page.getByRole('heading', { name: 'Завдання здано' })).toBeVisible();
 }
+
+/** Graded: the task locks once its only Check has a verdict, and says it is handed in. */
+const lockedScreen = (page: Page) => page.getByRole('heading', { name: 'Завдання здано' });
 
 test('an answer handed in offline survives a reload and is stored once the server is back', async ({ page }) => {
   const { code } = await newSession(page, [QUIZ], 'graded');
@@ -69,19 +70,30 @@ test('an answer handed in offline survives a reload and is stored once the serve
   await handInQuiz(page);
   const status = page.getByTestId('save-status');
   await expect(status).toContainText('Відповідь ще не збережена');
+  // The server is the judge, so there is no verdict yet: the answer waits, and cannot be changed or sent twice.
+  await expect(page.getByTestId('answer-waiting')).toContainText('Відповідь здано');
+  await expect(page.getByRole('radio').first()).toBeDisabled();
+  await expect(page.getByTestId('workspace-checks-left')).toHaveText('Спроб: 0');
+  // On a phone too, the way back to the other tasks is not covered by the notice.
+  const desktop = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.getByRole('button', { name: /До списку завдань/ }).click();
+  await expect(row(page, QUIZ)).toContainText('Чекає на перевірку');
+  await page.setViewportSize(desktop);
 
   // Still offline after a reload: the answer is kept, and its only Check stays used.
   page.on('dialog', (dialog) => void dialog.accept());
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Завдання заняття' })).toBeVisible();
-  await expect(row(page, QUIZ)).toContainText('Виконано');
+  await expect(row(page, QUIZ)).toContainText('Чекає на перевірку');
+  await expect(page.getByTestId('checks-left-total')).toHaveText('Залишилось спроб: 0');
   await expect(status).toBeVisible();
-  await expect(page.getByTestId('session-results')).toContainText('учитель поки що цього не бачить');
   expect(await storedAttempts(page, code)).toHaveLength(0);
 
   await page.unroute('**/api/attempts');
   await page.getByRole('button', { name: 'Зберегти зараз' }).click();
   await expect(status).toBeHidden();
+  await expect(row(page, QUIZ)).toContainText('Виконано');
   await expect(page.getByTestId('session-results')).toContainText('Учитель уже бачить');
   expect(await storedAttempts(page, code)).toMatchObject([{ passed: true }]);
 });
@@ -102,6 +114,7 @@ test('an answer whose confirmation was lost is not stored twice', async ({ page 
   await handInQuiz(page);
   // Sent again by itself, without the student doing anything.
   expect((await again).status()).toBe(200);
+  await expect(lockedScreen(page)).toBeVisible();
   await expect(page.getByTestId('save-status')).toBeHidden();
   expect(await storedAttempts(page, code)).toHaveLength(1);
 });

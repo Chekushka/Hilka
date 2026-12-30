@@ -6,7 +6,7 @@
  * sent while the student looks at something else on the site.
  */
 import { useSyncExternalStore } from 'react';
-import { AttemptOutbox, EMPTY_OUTBOX, OUTBOX_KEY_PREFIX, outcomeOf, type OutboxEntry, type SendOutcome } from './outbox';
+import { AttemptOutbox, EMPTY_OUTBOX, OUTBOX_KEY_PREFIX, outcomeOf, verdictOf, type OutboxEntry, type SendAnswer } from './outbox';
 
 /** A request with no answer by then counts as lost; sending it again is safe. */
 const SEND_TIMEOUT_MS = 15_000;
@@ -22,8 +22,10 @@ export function newAttemptId(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-async function send(attempt: OutboxEntry['attempt']): Promise<SendOutcome> {
-  const body = JSON.stringify(attempt);
+async function send({ attempt, createdAt }: OutboxEntry): Promise<SendAnswer> {
+  // Both times are this browser's own, so a clock that is wrong does not matter.
+  const waitedMs = Math.max(0, Date.now() - Date.parse(createdAt));
+  const body = JSON.stringify({ ...attempt, waitedMs });
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), SEND_TIMEOUT_MS);
   try {
@@ -35,7 +37,8 @@ async function send(attempt: OutboxEntry['attempt']): Promise<SendOutcome> {
       // Lets the request finish when the student closes the page right after handing in.
       keepalive: body.length <= KEEPALIVE_MAX_CHARS
     });
-    return outcomeOf(response.status, await response.json().catch(() => null));
+    const answer: unknown = await response.json().catch(() => null);
+    return { outcome: outcomeOf(response.status, answer), verdict: verdictOf(answer) };
   } finally {
     clearTimeout(timer);
   }
